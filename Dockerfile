@@ -11,6 +11,7 @@ FROM --platform=$BUILDPLATFORM rust:1-slim-trixie AS build
 ARG TARGETARCH
 ARG TARGETVARIANT
 ARG LIVEMASJID_BUILD=docker
+ARG LIVEMASJID_BUILT=
 WORKDIR /src
 RUN case "$TARGETARCH$TARGETVARIANT" in \
       amd64) t=x86_64-unknown-linux-musl ;; \
@@ -30,7 +31,7 @@ COPY ui ui
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/src/target,id=livemasjid-target-$TARGETARCH$TARGETVARIANT \
     t=$(cat /rust-target) \
- && LIVEMASJID_BUILD=$LIVEMASJID_BUILD cargo build --release --locked --target "$t" \
+ && LIVEMASJID_BUILD=$LIVEMASJID_BUILD LIVEMASJID_BUILT=$LIVEMASJID_BUILT cargo build --release --locked --target "$t" \
  && cp "target/$t/release/livemasjid" /livemasjid
 
 FROM debian:trixie-slim

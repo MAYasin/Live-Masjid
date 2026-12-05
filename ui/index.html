@@ -46,6 +46,7 @@
       <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></symbol>
       <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="1.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
       <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></symbol>
       <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></symbol>
     </defs>
   </svg>
@@ -128,7 +129,6 @@
           <button class="stat" data-go="system" title="Network details"><span class="stat-key"><span class="dot" id="stat-poll-dot"></span>Internet</span><span class="stat-value truncate" id="stat-poll">—</span></button>
           <button class="stat" data-go="masjids" id="stat-extra-btn"><span class="stat-key"><span class="dot" id="stat-extra-dot"></span><span id="stat-extra-key">Live now</span></span><span class="stat-value truncate" id="stat-extra">—</span></button>
         </div>
-        <div class="panel mp-panel" id="now-player" hidden></div>
         <div id="now-salah">
           <div class="section-title salah-title">Salah times <span class="xsmall text-3"><a class="text-3" data-salah-source target="_blank" rel="noopener">masjidscreen.co.za</a> · <button class="linklike" data-salah-change type="button">Change</button></span></div>
           <div class="panel salah"><div class="empty small">Loading salah times…</div></div>
@@ -161,13 +161,13 @@
 
       <!-- Quran (Al-Sudais, stored on the Pi) -->
       <section class="view" id="view-quran">
-        <div class="panel mp-panel" id="quran-player" hidden></div>
         <div class="section-title" style="margin-top:0">Playlists <button class="btn small" id="pl-new"><svg><use href="#i-plus"/></svg>New playlist</button></div>
         <div class="list" id="pl-list"><div class="empty small">Loading…</div></div>
         <div class="section-title">Surahs <button class="reciter-chip" id="reciter-chip" type="button" aria-haspopup="dialog"><span class="text-3">Recited by</span> <b id="reciter-name">…</b><svg><use href="#i-down"/></svg></button></div>
         <div class="quran-tools">
           <input type="search" id="quran-filter" placeholder="Search surah" aria-label="Search surah" autocomplete="off">
           <button class="btn small" id="quran-all">Download all</button>
+          <label class="q-continue" title="When a surah ends, play the next one (playlists always play through)"><span class="switch"><input type="checkbox" id="quran-continue"><span></span></span>Continue to next surah</label>
           <button class="btn small ghost" id="quran-delete" hidden>Remove downloads</button>
         </div>
         <div class="notice" id="quran-error" hidden></div>
@@ -367,7 +367,7 @@
         <nav class="crumbs" aria-label="Breadcrumb"><button data-go="settings">Settings</button><span aria-hidden="true">›</span><span aria-current="page">Updates</span></nav>
         <div class="panel">
           <div class="field">
-            <div class="field-label"><b>Version <span class="tabular" id="upd-version"></span></b><span id="upd-info">—</span></div>
+            <div class="field-label"><b>Version <span class="tabular" id="upd-version"></span></b><span id="upd-dates" class="tabular" hidden></span><span id="upd-info">—</span></div>
             <div class="actions">
               <button class="btn" id="check-updates">Check for updates</button>
               <button class="btn primary" id="update-now" hidden>Update now</button>
@@ -395,6 +395,11 @@
         </div>
       </section>
     </main>
+  </div>
+
+  <div class="player-bar" id="player-bar" role="region" aria-label="Player" hidden>
+    <div class="pb-part" id="pb-speaker" hidden></div>
+    <div class="pb-part" id="pb-device" hidden></div>
   </div>
 
   <nav class="tabbar" aria-label="Main">

@@ -16,7 +16,7 @@ pub struct Session {
     /// Updated while playing; final value when the session ends.
     pub end_ms: u64,
     pub codec: String,
-    /// What started it: "sse", "poll", "probe", "manual".
+    /// What started it: "poll", "probe", "manual" ("sse" in sessions from before the live push was removed).
     pub trigger: String,
     /// Why it ended: "ended", "stopped", "switched", "error", "restart".
     #[serde(default)]
@@ -89,6 +89,16 @@ impl History {
 
     pub fn recent(&self, limit: usize, mount: Option<&str>) -> Vec<Session> {
         self.sessions.iter().rev().filter(|s| mount.is_none_or(|m| s.mount == m)).take(limit).cloned().collect()
+    }
+
+    /// The salah label of the session of `mount` that started closest to `ts_ms`, within
+    /// `window_ms` (used to name a recording after the broadcast it captured).
+    pub fn salah_near(&self, mount: &str, ts_ms: u64, window_ms: u64) -> Option<String> {
+        self.sessions
+            .iter()
+            .filter(|s| s.mount == mount && s.salah.is_some() && s.start_ms.abs_diff(ts_ms) <= window_ms)
+            .min_by_key(|s| s.start_ms.abs_diff(ts_ms))
+            .and_then(|s| s.salah.clone())
     }
 
     pub fn begin(&mut self, mount: &str, name: &str, codec: &str, trigger: &str) -> u64 {
@@ -353,6 +363,21 @@ mod tests {
         assert!(h.recent(10, None).is_empty());
         assert_eq!(h.last_heard("m"), None);
         assert!(History::load(path.clone()).recent(10, None).is_empty());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn salah_near_picks_the_closest_labelled_session() {
+        let path = temp_path("near");
+        let mut h = History::load(path.clone());
+        let a = h.begin("m", "M", "opus", "poll");
+        h.set_salah(a, Some("Zuhr".into()));
+        let b = h.begin("other", "O", "opus", "poll");
+        h.set_salah(b, Some("Asr".into()));
+        let start = h.recent(10, Some("m"))[0].start_ms;
+        assert_eq!(h.salah_near("m", start + 60_000, 600_000).as_deref(), Some("Zuhr"));
+        assert_eq!(h.salah_near("m", start + 3_600_000, 600_000), None, "too far away");
+        assert_eq!(h.salah_near("nobody", start, 600_000), None);
         let _ = std::fs::remove_file(path);
     }
 

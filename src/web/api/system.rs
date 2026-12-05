@@ -96,12 +96,33 @@ pub async fn updates(State(app): State<App>, Query(q): Query<UpdatesQuery>) -> A
     }
     Ok(Json(json!({
         "installed": crate::VERSION,
+        "built_at": built_at(crate::BUILT),
+        "installed_at": installed_at(),
         "auto_update": app.settings().auto_update,
         "last": last,
         "latest": latest,
         "platform": crate::platform::get().as_str(),
         "docker_update": DOCKER_UPDATE,
     })))
+}
+
+/// The build time stamped in at compile time (Unix seconds), if any.
+fn built_at(stamp: Option<&str>) -> Option<u64> {
+    stamp?.trim().parse().ok().filter(|&t| t > 0)
+}
+
+/// When the running version was installed (Unix seconds): the native install writes
+/// `/opt/livemasjid/VERSION` with each install; otherwise the binary's own file time.
+fn installed_at() -> Option<u64> {
+    let version_file = std::path::Path::new("/opt/livemasjid/VERSION");
+    let path =
+        if crate::platform::is_native() && version_file.exists() { version_file.to_path_buf() } else { std::env::current_exe().ok()? };
+    file_time(&path)
+}
+
+fn file_time(path: &std::path::Path) -> Option<u64> {
+    let t = std::fs::metadata(path).ok()?.modified().ok()?;
+    t.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs())
 }
 
 /// Run `update.sh --check` (given as `cmd`) and read its answer.
@@ -229,6 +250,7 @@ mod tests {
         assert_eq!(v["last"], Value::Null);
         assert_eq!(v["latest"], Value::Null);
         assert_eq!(v["installed"], crate::VERSION);
+        assert!(v["installed_at"].is_u64());
         assert_eq!(v["docker_update"], DOCKER_UPDATE);
         std::fs::write(data_file(&app, "update-status.json"), br#"{"state":"up_to_date"}"#).unwrap();
         let Json(v) = updates(State(app.clone()), Query(UpdatesQuery { check: false })).await.ok().expect("updates");
@@ -237,6 +259,18 @@ mod tests {
         let Json(v) = updates(State(app.clone()), Query(UpdatesQuery { check: false })).await.ok().expect("updates");
         assert_eq!(v["last"], Value::Null, "a broken status file is ignored");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn build_and_install_times() {
+        assert_eq!(built_at(Some("1796466632")), Some(1_796_466_632));
+        assert_eq!(built_at(Some(" 17 \n")), Some(17));
+        assert_eq!(built_at(Some("")), None, "an empty stamp (Docker default) is no time");
+        assert_eq!(built_at(Some("0")), None);
+        assert_eq!(built_at(Some("soon")), None);
+        assert_eq!(built_at(None), None);
+        assert!(installed_at().is_some_and(|t| t > 1_600_000_000), "the binary's own file time at least");
+        assert_eq!(file_time(std::path::Path::new("/no/such/file")), None);
     }
 
     #[test]

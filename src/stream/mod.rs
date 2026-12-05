@@ -779,6 +779,12 @@ mod tests {
         for _ in 0..10 {
             pipe.queue.push(vec![0u8; 1000], &never);
         }
+        // The decoder was told to stop and writes buffer_ms = 0 as it exits: let it finish first, or
+        // that write can land after ours (seen under qemu on the armv7 CI runner).
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !pipe.decoder.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let target = live_delay_ms();
         p.buffer_ms.store(target * 10 + 10_000, Ordering::Relaxed);
 

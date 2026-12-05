@@ -6,7 +6,6 @@ import { $, runAction, setStat, toast } from "../dom.js";
 import { duration, lowerFirst, timeAgo } from "../format.js";
 import { getStatus, subscribe } from "../store.js";
 import * as local from "../local.js";
-import * as miniplayer from "../miniplayer.js";
 import * as salah from "./salah.js";
 
 const PHASES = {
@@ -36,7 +35,6 @@ export function init(go) {
     clearTimeout(volumeTimer);
     volumeTimer = setTimeout(() => runAction(null, () => api("settings", { volume: Number($("#volume").value) })), 120);
   });
-  miniplayer.mount($("#now-player"));
   $("#now-recordings").addEventListener("click", () => {
     const mount = getStatus()?.mount;
     if (mount) navigate(`masjid/${mount}/recordings`);
@@ -103,7 +101,6 @@ function render(s) {
     : detailLine(s);
   $("#play").hidden = active;
   $("#stop").hidden = !active;
-  miniplayer.update($("#now-player"), s);
   // The Pi mirrors whatever it plays (live or a recording) to the browser, in sync.
   const onAir = s.signals.poll_live || ["playing", "reconnecting", "recording"].includes(s.phase);
   $("#listen-here").hidden = !s.browser_listening || !onAir || local.isPlaying();

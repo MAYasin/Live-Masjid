@@ -44,7 +44,7 @@ SHA="$(git rev-parse --short HEAD 2>/dev/null || echo local)"
 VERSION="dev-$SHA"
 
 echo "==> Building $VERSION for $MACHINE ($TRIPLE)"
-LIVEMASJID_BUILD="$VERSION" "$CARGO" build --release --target "$TRIPLE" || die "build failed"
+LIVEMASJID_BUILD="$VERSION" LIVEMASJID_BUILT="$(date +%s)" "$CARGO" build --release --target "$TRIPLE" || die "build failed"
 
 echo "==> Uploading to $HOST"
 ssh $SSH_OPTS "$HOST" "rm -rf $STAGE && mkdir -p $STAGE" || die "ssh failed"

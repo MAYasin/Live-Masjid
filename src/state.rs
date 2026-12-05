@@ -139,6 +139,8 @@ pub struct Status {
     pub quran_pending: Option<String>,
     /// The Quran's own volume (percent of the main volume).
     pub quran_volume: u8,
+    /// Play the next surah after a single surah ends.
+    pub quran_continue: bool,
     /// Visitors may listen on their own device.
     pub browser_listening: bool,
 }
@@ -265,6 +267,7 @@ impl AppState {
             st.autoplay = snapshot.autoplay;
             st.volume = snapshot.volume;
             st.quran_volume = snapshot.quran_volume;
+            st.quran_continue = snapshot.quran_continue;
             st.keep_awake = snapshot.keep_awake;
             st.password_set = snapshot.password_hash.is_some();
             st.browser_listening = snapshot.browser_listening;
@@ -340,6 +343,7 @@ pub fn test_app(dir: &std::path::Path) -> App {
         quran_resume: None,
         quran_pending: None,
         quran_volume: settings.quran_volume,
+        quran_continue: settings.quran_continue,
         browser_listening: settings.browser_listening,
     };
     Arc::new(AppState {

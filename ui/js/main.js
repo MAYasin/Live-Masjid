@@ -4,6 +4,7 @@ import { api, setUnauthorizedHandler } from "./api.js";
 import { $, $$, closeModal, initModals, openModal } from "./dom.js";
 import * as install from "./install.js";
 import * as local from "./local.js";
+import * as miniplayer from "./miniplayer.js";
 import * as store from "./store.js";
 import * as historyView from "./views/history.js";
 import * as masjid from "./views/masjid.js";
@@ -43,6 +44,8 @@ function go(route) {
   for (const b of $$("[data-view]")) b.classList.toggle("active", b.dataset.view === section);
   for (const s of $$(".view")) s.classList.toggle("active", s.id === `view-${view}`);
   $("#page-title").textContent = VIEWS[view].title;
+  document.body.dataset.page = view; // not data-view: that attribute means "navigate on click"
+  miniplayer.refresh();
   window.scrollTo(0, 0);
   if (location.hash !== `#${hash}`) history.pushState(null, "", `#${hash}`);
   VIEWS[view].module.show(arg);
@@ -90,6 +93,7 @@ async function boot() {
   }
   if (!started) {
     started = true;
+    miniplayer.init(go);
     for (const { module } of Object.values(VIEWS)) module.init(go);
   }
   go(location.hash.slice(1));
