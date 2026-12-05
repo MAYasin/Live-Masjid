@@ -161,4 +161,4 @@ asks for the Pi password once. A plain `./deploy.sh` never needs it.
 | The page or SSH doesn't answer from another network or a VPN | The firewall from `harden.sh` admits the home network only | On the Pi: `sudo ufw allow from <address> to any port 22 proto tcp` (and port 80), or re-run `harden.sh` with `NO_FIREWALL=1` |
 | *"Live Masjid doesn't answer to …"* | The page was opened by a name it doesn't know (protection against malicious websites) | Use the IP address or `<name>.local`, or add the name to `LIVEMASJID_ALLOWED_HOSTS` in `/etc/default/livemasjid` |
 
-Logs: `ssh pi@<device> journalctl -u livemasjid -f` (or `./deploy.sh --logs`). The **System → Activity** panel shows the same events.
+Logs: `ssh pi@<device> journalctl -u livemasjid -f` (or `./deploy.sh --logs`). **Settings › Device & app** shows the same events in its activity log.

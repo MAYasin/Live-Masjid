@@ -29,6 +29,9 @@ let direct = null; // { ctrl, ms, sb, queue, objUrl }
 
 const audio = () => $("#local-audio");
 
+/** The audio element playing on this device (the player bar reads and controls it). */
+export const element = audio;
+
 function load(key, fallback) {
   try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
 }
@@ -48,8 +51,9 @@ export const isPlaying = () => current !== null;
 
 function changed() {
   for (const fn of listeners) fn(current);
-  $("#local-bar").hidden = !current;
-  if (!current) return;
+  // Live listening is shown on the masjid card; a recording in the player bar.
+  $("#local-bar").hidden = current?.kind !== "live";
+  if (current?.kind !== "live") return;
   const how = { sync: "in sync with the speaker", direct: "direct from livemasjid, not synced", plain: "direct from livemasjid" }[current.mode];
   const what = current.kind === "recording" ? "Playing on this device" : `Listening on this device (${how})`;
   $("#local-title").innerHTML = `${what} · <b>${escapeHtml(current.title)}</b>`;

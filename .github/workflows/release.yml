@@ -176,11 +176,13 @@ jobs:
         run: |
           base=$(grep -m1 '^version' Cargo.toml | sed -E 's/version = "(.*)"/\1/')
           echo "tag=v${base}-${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "built=$(git log -1 --format=%ct)" >> "$GITHUB_OUTPUT"
 
       - name: Build
         env:
           CC_aarch64_unknown_linux_musl: musl-gcc
           LIVEMASJID_BUILD: ${{ steps.v.outputs.tag }}
+          LIVEMASJID_BUILT: ${{ steps.v.outputs.built }}
         run: cargo build --release --locked ${{ matrix.features }} --target ${{ matrix.target }}
 
       - name: Package
@@ -258,6 +260,7 @@ jobs:
         run: |
           base=$(grep -m1 '^version' Cargo.toml | sed -E 's/version = "(.*)"/\1/')
           echo "tag=v${base}-${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "built=$(git log -1 --format=%ct)" >> "$GITHUB_OUTPUT"
           echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/live-masjid" >> "$GITHUB_OUTPUT"
 
       # QEMU only runs the runtime stage's apt-get for other architectures; Rust is cross-built.
@@ -274,7 +277,9 @@ jobs:
         with:
           context: .
           platforms: linux/amd64,linux/arm64,linux/arm/v7
-          build-args: LIVEMASJID_BUILD=${{ steps.n.outputs.tag }}
+          build-args: |
+            LIVEMASJID_BUILD=${{ steps.n.outputs.tag }}
+            LIVEMASJID_BUILT=${{ steps.n.outputs.built }}
           tags: |
             ${{ steps.n.outputs.image }}:latest
             ${{ steps.n.outputs.image }}:${{ steps.n.outputs.tag }}

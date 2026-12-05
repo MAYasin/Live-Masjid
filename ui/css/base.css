@@ -18,6 +18,8 @@
   --radius: 6px;
   --sidebar: 232px;
   --topbar: 56px;
+  /* Height of the phone tab bar (without the safe area). */
+  --tabbar: 57px;
   --font: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
   color-scheme: light;

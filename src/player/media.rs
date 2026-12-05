@@ -87,6 +87,16 @@ impl Media {
         neighbour(s.number, s.playlist.as_ref(), |n| s.reciter.has(n), by)
     }
 
+    /// What plays after this surah ends by itself: the next in its playlist, or (for a single
+    /// surah) the next in Quran order only when `continue_single` is on.
+    pub fn after_end(&self, continue_single: bool) -> Option<(u16, Option<PlaylistCtx>)> {
+        let s = self.surah.as_ref()?;
+        if !advances(s.playlist.is_some(), continue_single) {
+            return None;
+        }
+        self.neighbour(1)
+    }
+
     pub fn status(&self) -> RecordingStatus {
         let known = self.controls.duration_ms.load(Ordering::Relaxed);
         let s = self.surah.as_ref();
@@ -143,6 +153,12 @@ pub(super) fn heard_ms(decoded: u64, paused: bool, queued_ms: u64, speed: f32) -
     // A few seconds of audio: the float maths and the cast back are exact enough.
     let queued = ((queued_ms + OUTPUT_LAG_MS) as f32 * speed) as u64;
     decoded.saturating_sub(queued)
+}
+
+/// Does playback move on by itself when a surah ends? Always inside a playlist; for a single
+/// surah only with "Continue to next surah" (off by default).
+pub(super) fn advances(in_playlist: bool, continue_single: bool) -> bool {
+    in_playlist || continue_single
 }
 
 /// The surah before/after (`by` = -1/+1) `surah`: within its playlist, else in Quran order.
@@ -218,6 +234,14 @@ mod tests {
         assert_eq!(heard_ms(10_000, false, 1_300, 2.0), 6_000);
         assert_eq!(heard_ms(10_000, true, 1_300, 2.0), 10_000, "paused: already the heard position");
         assert_eq!(heard_ms(500, false, 1_300, 1.0), 0, "never negative");
+    }
+
+    #[test]
+    fn a_single_surah_stops_unless_continue_is_on() {
+        assert!(!advances(false, false), "default: one surah, then stop");
+        assert!(advances(false, true));
+        assert!(advances(true, false), "playlists always play through");
+        assert!(advances(true, true));
     }
 
     #[test]

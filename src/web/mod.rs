@@ -69,6 +69,7 @@ pub fn router(app: App) -> Router {
         .route("/api/listen", get(api::extras::listen))
         .route("/api/listen/live.wav", get(api::extras::listen_live))
         .route("/api/recordings/url", get(api::extras::recording_url))
+        .route("/api/recordings/download", get(api::extras::recording_download))
         .route("/api/stations", get(api::stations::list))
         .route("/api/stations/refresh", post(api::stations::refresh))
         .route("/api/select", post(api::stations::select))

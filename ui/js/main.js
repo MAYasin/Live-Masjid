@@ -4,6 +4,7 @@ import { api, setUnauthorizedHandler } from "./api.js";
 import { $, $$, closeModal, initModals, openModal } from "./dom.js";
 import * as install from "./install.js";
 import * as local from "./local.js";
+import * as miniplayer from "./miniplayer.js";
 import * as store from "./store.js";
 import * as historyView from "./views/history.js";
 import * as masjid from "./views/masjid.js";
@@ -90,6 +91,7 @@ async function boot() {
   }
   if (!started) {
     started = true;
+    miniplayer.init();
     for (const { module } of Object.values(VIEWS)) module.init(go);
   }
   go(location.hash.slice(1));

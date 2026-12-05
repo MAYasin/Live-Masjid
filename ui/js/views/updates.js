@@ -1,13 +1,13 @@
-// Settings › Updates: the installed version, "Check for updates" (asks GitHub), "Update now"
+// Settings › Updates: the installed version (when it was released and installed), "Check for updates" (asks GitHub), "Update now"
 // (installs, even over a test build) and the automatic-updates switch. While an update runs, the
 // page polls its status and reloads once the new version is running.
 
 import { api } from "../api.js";
 import { pollWhileOpen } from "../components.js";
 import { $, runAction, toast } from "../dom.js";
-import { lowerFirst, timeAgo } from "../format.js";
+import { clockTime, lowerFirst, timeAgo } from "../format.js";
 
-let updates = null; // { installed, auto_update, last, latest }
+let updates = null; // { installed, built_at, installed_at, auto_update, last, latest }
 let updating = null; // { from, at } after "Update now"
 
 export function init() {
@@ -78,10 +78,28 @@ function describe({ installed, auto_update, last, latest }) {
   return auto_update ? "Checks for a new version every hour" : "Automatic updates are off";
 }
 
+/** "5 Dec 2026, 14:02" (the year only when it isn't this year). */
+function when(secs) {
+  const d = new Date(secs * 1000);
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return `${d.toLocaleDateString([], { day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }) })}, ${clockTime(d.getTime())}`;
+}
+
+/** "Released 3 Dec, 14:02 · installed 3 Dec, 15:05". */
+function datesLine({ built_at, installed_at }) {
+  const parts = [];
+  if (built_at) parts.push(`Released ${when(built_at)}`);
+  if (installed_at) parts.push(`${parts.length ? "installed" : "Installed"} ${when(installed_at)}`);
+  return parts.join(" · ");
+}
+
 function paint() {
   if (!updates) return;
   const { installed, auto_update, latest } = updates;
   $("#upd-version").textContent = installed;
+  const dates = datesLine(updates);
+  $("#upd-dates").textContent = dates;
+  $("#upd-dates").hidden = !dates;
   $("#auto-update").checked = auto_update;
   const newer = latest && latest.tag !== installed && latest.available;
   // A Docker install is updated by pulling a new image, not from here.

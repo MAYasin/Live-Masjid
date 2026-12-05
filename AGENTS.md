@@ -35,8 +35,21 @@ that aren't obvious from the code.
   (`views/playback.js`), Device & app (`views/system.js`: the app's own CPU, memory, uptime and Quran storage first, then the Pi, then
   collapsed details and the activity log), Updates (`views/updates.js`), Password (`views/security.js`) and "Install on this phone".
   Sub-pages have `section: "settings"` in `VIEWS` (main.js), so the Settings item stays highlighted, and a breadcrumb at every width (`nav.crumbs`: "Settings › Password"; the masjid page shows "Masjids › <name>" via `#md-crumb`).
-  The masjid card on Now always shows the broadcast; the Quran or a recording has its own player card under it (`ui/js/miniplayer.js`,
-  also at the top of the Quran page) with icon buttons.
+  The masjid card on Now always shows the broadcast (and "Listen on this device" for live).
+- **Player bar (2026-12-05, chosen by the owner):** everything else that plays has one bar fixed at the bottom of every page
+  (`ui/js/miniplayer.js`, `#player-bar`: above the tab bar on phones, beside the sidebar from 900 px; `body.has-player` adds room
+  under the page). Two parts, each shown only while in use: **speaker** (Quran or a recording on the Pi, from the status) and
+  **this device** (a recording played with "Play here", from `local.js`). Collapsed: title, play/pause, stop, a 2 px progress line;
+  the title or chevron opens seek, previous/next, speed, Quran volume and "Continue to next surah". There are no per-page player cards.
+- **Recording downloads (2026-12-05):** `/api/recordings/download?mount=&id=` streams the file through the Pi (`curl --limit-rate 1M`,
+  at most 2 at once, listed ids only) as `Content-Disposition: attachment` named `<masjid> - <salah> - <Sat 5 Dec 2026 12.29>.mp3`
+  (`recordings::file_name`). Browsers ignore `download` names on cross-site links, hence the proxy (the owner's choice). The salah
+  comes from the history session that started within 15 min of the feed's date (`History::salah_near`); `/api/recordings` adds it as `salah`.
+- **Quran "Continue to next surah" (2026-12-05):** `Settings::quran_continue`, **off by default** (owner's choice): a single surah stops
+  when it ends (`media::advances`); playlists always play through. The switch is in the player bar and on the Quran page.
+- **Version dates (2026-12-05):** Settings › Updates shows "Released … · installed …". `LIVEMASJID_BUILT` (Unix seconds; CI uses the
+  commit time, `deploy.sh` the build time) is compiled in as `BUILT`; the install time is the mtime of `/opt/livemasjid/VERSION`
+  (rewritten by `install-bin.sh` on each install) or of the binary in a container.
 - **History (2026-11-11):** kept for 1 year (`history::KEEP_MS`) as well as the existing caps (2000 sessions, 4 MB file). Each session
   gets a salah label (`Session.salah`) shortly after it starts: `salah_match::salah_for` matches the start against that day's times
   (60 min before the adhān to 60 min after the iqāmah, closest wins, Zuhr on a Friday is Jumu'ah). Older sessions of the followed masjid
@@ -174,8 +187,8 @@ that aren't obvious from the code.
     part is downloaded. `DecodeCtx::position_base_ms` keeps the position right after a seek.
   - **Playlists** (2026-11-08): named, stored on the Pi in `quran-playlists.json` (`Library::save_playlist`, at most 50) and shared by all users,
     each with a repeat toggle. Playing one carries a `PlaylistCtx` snapshot (surahs, index, repeat), so editing doesn't disturb playback.
-    `neighbour()` picks next/previous inside the playlist (wrapping only with repeat) or in Quran order. The end of a playlist without
-    repeat stops; the resume after a live broadcast keeps the playlist.
+    `neighbour()` picks next/previous inside the playlist (wrapping only with repeat) or in Quran order; `after_end()` applies
+    "Continue to next surah" to single surahs. The end of a playlist without repeat stops; the resume after a live broadcast keeps the playlist.
   - **Live precedence** (player): a broadcast that starts during the Quran stops it and saves `quran_resume` (surah and position;
     `auto` = it wasn't paused by the user). "Play now" also saves it. The Quran continues once the broadcast has **closed**: no
     session, not live (or stopped by the user), for 15 s straight, checked on the 5 s tick. A reconnect keeps its session, so it never
@@ -262,7 +275,7 @@ that aren't obvious from the code.
   request, the playlist's `speed`, or `Settings::quran_speed`. Changing it in the card saves the default unless the playing playlist has its
   own. Measured on the Pi: 1.5× advanced 30 s in 20 s, ~11% of one core. The Quran has its own volume (`Settings::quran_volume`), fully
   independent of the broadcast volume (2026-11-11): every PCM message carries a `sink::Channel` (Broadcast for live and recordings, Quran
-  for `local.rs`), and the sink applies `volume` or `quran_volume` per channel. The player card's slider controls it.
+  for `local.rs`), and the sink applies `volume` or `quran_volume` per channel. The player bar's slider controls it.
 - **Quran pause is instant:** pausing drops the ~2 s already queued for the speaker (`sink.new_epoch()`) and stores the *heard* position
   (`heard_ms` = decoded − `queued_ms` − `OUTPUT_LAG_MS` 700); resume restarts from the file at that position. Status positions are heard positions.
 - **Signed-release failures** (missing signature, bad signature, checksum mismatch) are reported in `update-status.json` with the reason.
@@ -342,7 +355,7 @@ that aren't obvious from the code.
 - `catalog.rs` directory scrape, cache and seed · `history.rs` JSONL sessions · `net.rs` raw Icecast HTTP and endpoints
 - `web/` `mod.rs` router and `ApiError` · `auth.rs` · `assets.rs` (embedded UI, ETag) · `api/{status,stations,player,speaker,system}.rs`
 - Device setup: `setup.sh` (wizard), `deploy.sh` (dev loop) · `deploy/install.sh` (generic installer) · `deploy/update.sh` (`--check`, `--force`) · `docs/SETUP.md`
-- `ui/` `index.html` markup only · `miniplayer.js` Quran/recording player card · `install.js` install guide · `icons/` PNG app icons · · `css/{base,layout,components,views}.css` · `js/` ES modules: `main.js` router, `store.js` live status,
+- `ui/` `index.html` markup only · `miniplayer.js` the player bar (speaker + this device) · `install.js` install guide · `icons/` PNG app icons · · `css/{base,layout,components,views}.css` · `js/` ES modules: `main.js` router, `store.js` live status,
   `api.js`, `dom.js`, `format.js` (incl. `clock`, `uptime`, `fileSize`), `components.js` (shared `icon`, `emptyState`, `definitionList`, `meter`, `pollWhileOpen`: use these rather than hand-written markup or timers), `views/{now,masjids,quran,speaker,history,settings,playback,system,updates,security,recordings,salah}.js`. New UI files must be added to `FILES` in `web/assets.rs`.
 
 ## Signed releases

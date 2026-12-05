@@ -33,7 +33,7 @@ pub struct Settings {
     /// Let people who open the UI play the stream / recordings on their own device (on by default).
     /// The Pi's own output is unaffected.
     pub browser_listening: bool,
-    /// Icecast status poll interval in seconds (backup to the server-sent events).
+    /// Icecast status poll interval in seconds: how the app notices a broadcast (with the direct probe as a backup).
     /// Kept polite: the livemasjid.com page itself polls every 60 s.
     pub poll_secs: u64,
     /// Salah times source per masjid (mount → masjidboardlive board id, or "none" for
@@ -43,6 +43,8 @@ pub struct Settings {
     pub auto_update: bool,
     /// Quran volume (0–100), independent of the broadcast volume (recitations are mastered louder).
     pub quran_volume: u8,
+    /// After a single surah ends, play the next one (playlists always play through their list).
+    pub quran_continue: bool,
     /// Default Quran playback speed (0.5–2.0, pitch kept); playlists may set their own.
     pub quran_speed: f32,
     /// Default Quran recitation (mp3quran key); playlists may pin their own.
@@ -73,6 +75,7 @@ impl Default for Settings {
             quran_reciter: crate::quran::DEFAULT_RECITER.into(),
             auto_update: true,
             quran_volume: 100,
+            quran_continue: false,
             quran_speed: 1.0,
             password_hash: None,
             secret: random_hex(32),

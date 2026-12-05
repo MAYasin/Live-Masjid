@@ -107,6 +107,7 @@
 /* Quran */
 .quran-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .quran-tools input { flex: 1 1 180px; min-width: 0; }
+.q-continue { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); cursor: pointer; }
 .q-row .q-num { flex: none; width: 28px; color: var(--text-3); font-size: 12px; }
 .q-row.current { background: var(--hover); }
 .q-row.current .item-title { font-weight: 600; }
@@ -116,13 +117,52 @@
 .pl-row.current .item-title { font-weight: 600; }
 .pl-rep { width: 13px; height: 13px; margin-left: 4px; vertical-align: -2px; color: var(--text-3); }
 
-/* The speaker's other player (Quran / recording): a quiet card, one filled control. */
-.mp-panel { margin-top: 12px; padding: 14px 16px 12px; }
-#view-quran .mp-panel { margin: 0 0 20px; }
+/* The player bar: fixed above the tab bar (phones) or beside the sidebar (wide screens). One row
+   per part (speaker / this device): title, play-pause, stop, and a chevron that opens the rest. */
+.player-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--tabbar) + env(safe-area-inset-bottom));
+  z-index: 25;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  max-height: calc(100dvh - var(--topbar) - var(--tabbar) - env(safe-area-inset-bottom) - env(safe-area-inset-top));
+  overflow-y: auto;
+}
+.pb-part { max-width: 880px; margin: 0 auto; padding: 8px 12px 8px 16px; }
+.pb-part + .pb-part { border-top: 1px solid var(--border); }
+.pb-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pb-text { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; padding: 2px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.pb-text > span { max-width: 100%; }
+.pb-quick { display: flex; align-items: center; gap: 2px; }
+.pb-quick .icon-btn.play { width: 40px; height: 40px; }
+.pb-quick .icon-btn.play svg { width: 18px; height: 18px; }
+.pb-chev svg { transition: transform .15s; }
+.pb-part.open .pb-chev svg { transform: rotate(180deg); }
+.pb-progress { height: 2px; margin: 6px 0 0; background: var(--border); border-radius: 1px; overflow: hidden; }
+.pb-progress span { display: block; height: 100%; width: 0; background: var(--text); }
+.pb-part.open .pb-progress { display: none; }
+.pb-more { padding-bottom: 4px; }
+.pb-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 13px; }
+.pb-option > span { display: flex; flex-direction: column; min-width: 0; }
+.pb-option b { font-weight: 600; }
+.pb-part .mp-resume { margin-top: 8px; }
+/* Room under the page for the bar, and the toast above it. */
+body.has-player .content { padding-bottom: calc(84px + 72px + env(safe-area-inset-bottom)); }
+body.has-player .toast { bottom: calc(76px + 72px + env(safe-area-inset-bottom)); }
+@media (prefers-reduced-motion: reduce) { .pb-chev svg { transition: none; } }
+@media (min-width: 900px) {
+  .player-bar { left: var(--sidebar); bottom: 0; max-height: calc(100dvh - var(--topbar)); }
+  .pb-part { padding: 10px 20px 10px 32px; }
+  body.has-player .content { padding-bottom: calc(48px + 72px); }
+  body.has-player .toast { bottom: calc(24px + 72px); }
+}
+
 .mp-source { font-size: 12px; color: var(--text-2); }
-.mp-title { margin-top: 2px; font-size: 16px; font-weight: 600; }
-.mp-note { margin-top: 4px; font-size: 12px; color: var(--text-2); }
-.mp-seek { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 11px; color: var(--text-3); }
+.mp-title { margin-top: 1px; font-size: 15px; font-weight: 600; }
+.mp-note { margin-top: 1px; font-size: 12px; color: var(--text-2); }
+.mp-seek { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 11px; color: var(--text-3); }
 .mp-seek span { min-width: 36px; }
 .mp-seek span:last-child { text-align: right; }
 .mp-seek input { flex: 1; min-width: 0; margin: 0; accent-color: var(--primary); }

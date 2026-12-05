@@ -31,7 +31,7 @@ Whenever your masjid goes live, audio starts on your Bluetooth speaker (or a wir
 power cuts and network drop-outs.
 
 - **Tiny.** One static Rust binary of about 3 MB, using about 4 MB of RAM and 1–2% CPU while playing.
-- **No dependencies** beyond `aplay` (alsa-utils), `bluetoothctl` (BlueZ) and bluez-alsa. No Docker.
+- **No dependencies** beyond `aplay` (alsa-utils), `bluetoothctl` (BlueZ) and bluez-alsa. The Pi runs it natively; a [Docker image](docs/DOCKER.md) is there for home servers.
 - **Manage it from any phone or computer.** The web UI updates live and installs to your home screen.
 - **Looks after itself.** It reconnects the speaker, recovers a hung Bluetooth chip, and updates itself with automatic rollback.
 
@@ -43,10 +43,11 @@ power cuts and network drop-outs.
 | 🔊 **Bluetooth first** | Pairs, reconnects and re-pairs by itself, shows the speaker's battery, and falls back to USB or HDMI audio |
 | 🕌 **470+ masjids** | Searchable directory with live badges. Follow one, or listen to any of them on demand |
 | 🕓 **Salah times** | Adhān and iqāmah, Jumu'ah, upcoming changes, the Hijri date and a countdown to the next salah |
-| 🎙️ **Recordings** | Play past broadcasts of any masjid on the speaker. A live broadcast always takes over |
+| 🎙️ **Recordings** | Play past broadcasts of any masjid on the speaker or your phone, or download them with a readable name (masjid, salah, date). A live broadcast always takes over |
 | 📖 **Quran** | About 240 reciters, playlists with repeat and weekly schedules, downloaded to the Pi for offline playback |
+| ⏯️ **Player bar** | Whatever plays besides the broadcast (Quran, a recording, or a recording on your phone) has one player at the bottom of every page |
 | 🎧 **Listen in the browser** | Optionally hear the stream on your phone, in sync with the speaker or at the lowest delay |
-| 🔄 **Self-updating** | Hourly check, signed releases, health check and rollback. Update from **System → App** |
+| 🔄 **Self-updating** | Hourly check, signed releases, health check and rollback. See the release and install dates in **Settings › Updates** |
 
 <details>
 <summary><b>Desktop view</b></summary>
@@ -71,7 +72,7 @@ and 32-bit (`armv7`, `armv6`).
 
 ### On your phone
 
-The app has four tabs: Now, Masjids, Quran and More. To keep it on your home screen, open **More → Install on this phone**.
+The app has five tabs: Now, Masjids, Quran, History and Settings. To keep it on your home screen, open **Settings › Install on this phone**.
 
 - **iPhone:** Safari's *Add to Home Screen* opens it full screen, like an app.
 - **Android:** Chrome's *Add to Home screen* adds a shortcut. A full app install needs HTTPS, which isn't set up on the Pi yet.
@@ -83,7 +84,7 @@ Two independent layers mean a missed or wrong signal never ends in silence:
 | Layer | Source | When it is used |
 |---|---|---|
 | **1. Status check** | Icecast `status-json.xsl` on the stream servers, polled every 20 s by default with random jitter | Notices a broadcast within about 20 s. It also drives the live badges in the directory |
-| **2. The stream itself** | A direct connection to the mount | Audio actually arriving has the final say. The app keeps playing until the mount really disappears and rides through drop-outs of up to 25 s. If the status check has been down for 2 minutes, it probes the stream directly |
+| **2. The stream itself** | A direct connection to the mount | Audio actually arriving has the final say. The app keeps playing until the server says the mount is gone; while no server answers at all (a Wi-Fi or internet drop-out) it keeps reconnecting for up to 10 minutes. If the status check has had no answer for 2 minutes, it probes the stream directly |
 
 What starts playback quickly:
 
@@ -91,9 +92,11 @@ What starts playback quickly:
 - **Burst on connect.** Icecast sends a buffered burst on connect, so audio is decodable about 0.4 s after the live signal.
 - **The speaker stays warm.** "Keep speaker awake" feeds silence while waiting, so the ALSA device and the Bluetooth link never have to wake up.
 
-The app is deliberately gentle on the livemasjid servers. It sends at most one status request every 20 s, and backs off for up to
-10 minutes when the server refuses requests (403, 429 or a refused connection). It never polls the livemasjid.com website itself: the
-website is only asked for the masjid list (monthly) and a masjid's recordings (when you open them, at most every 6 hours, saved on the Pi).
+The app is deliberately gentle on the livemasjid servers. The status check is the only polling: one small request (about 8 KB) every 20 s,
+with random jitter, to the Icecast stream servers, and it backs off for up to 10 minutes when they refuse requests (403, 429 or a refused
+connection). The interval can be changed in **Settings › Playback › Advanced** (10 s to 2 minutes). The website's own "online" push
+(`stateQuery.php`) is not used any more. The livemasjid.com website is only asked for the masjid list (monthly) and a masjid's recordings
+(when you open them, at most every 6 hours, saved on the Pi).
 
 ```mermaid
 flowchart LR
@@ -121,14 +124,17 @@ flowchart LR
 <summary><b>Recordings</b></summary>
 
 - From livemasjid.com, for the selected masjid on the home screen and for any masjid in the Masjids list.
-- They play on the speaker (pause, resume, stop). A live broadcast that starts interrupts the recording, and live resumes afterwards.
+- They play on the speaker (pause, resume, stop), or on your phone with **Play here**. Either way the player bar at the bottom of every page controls it.
+- **Download** saves a recording through the Pi under a readable name, such as `Lakewood Estate Masjid - Zuhr - Sat 5 Dec 2026 12.29.mp3`
+  (the salah is known when the Pi heard that broadcast).
+- A live broadcast that starts interrupts a recording on the speaker, and live resumes afterwards.
 </details>
 
 <details>
 <summary><b>Quran</b></summary>
 
-- From mp3quran.net, recited by Abdul Rahman Al-Sudais by default or any of about 240 other reciters (searchable picker), with seek, pause, previous and next. It moves on to the next surah by itself.
-- **Playlists** (for example Al-Fātiḥah, Al-Baqarah and Yā Sīn) with an optional repeat, their own reciter and a weekly schedule (for example every Friday at 11:00). They are kept on the Pi for everyone.
+- From mp3quran.net, recited by Abdul Rahman Al-Sudais by default or any of about 240 other reciters (searchable picker), with seek, pause, previous and next. A single surah stops when it ends unless **Continue to next surah** is on (in the player bar and on the Quran page; off by default).
+- **Playlists** (for example Al-Fātiḥah, Al-Baqarah and Yā Sīn) always play through, with an optional repeat, their own reciter and a weekly schedule (for example every Friday at 11:00). They are kept on the Pi for everyone.
 - A scheduled playlist waits for a live broadcast to end (up to 2 hours) rather than interrupting it.
 - A surah downloads to the Pi the first time it plays, and starts playing straight away. **Download all** fetches the rest in the background.
 - A live broadcast pauses the Quran, which continues by itself once the broadcast has ended (not while it is only reconnecting).
@@ -138,7 +144,8 @@ flowchart LR
 <summary><b>Play history</b></summary>
 
 Every broadcast is logged to `history.jsonl` with its start and end times, codec, what triggered it, how it ended, and any reconnects. Progress is saved
-every minute, so "last heard" survives power cuts. The **History** tab shows it per masjid, and the directory shows "heard … ago" for each masjid.
+every minute, so "last heard" survives power cuts, and it is kept for a year in the data folder, so updates and restarts don't touch it.
+The **History** tab shows it per masjid with a salah label for each broadcast, and the directory shows "heard … ago" for each masjid.
 </details>
 
 The Pi does all the fetching, with caching and strict rate limits, so using the UI never adds load to these sites.
@@ -148,7 +155,7 @@ The Pi does all the fetching, with caching and strict rate limits, so using the 
 **Automatic (production).** Push to `main`:
 
 1. GitHub Actions builds and tests on native ARM64 runners, signs the assets and publishes a release (`v<version>-<run>`).
-2. Each Pi checks hourly, or straight away from **System → App → Check for updates**.
+2. Each Pi checks hourly, or straight away from **Settings › Updates › Check for updates**. That page also shows when the installed version was released and installed.
 3. The Pi verifies the SHA-256 checksum and the Ed25519 signature, installs atomically, health-checks the result, and rolls back if the new build fails.
 
 **From your computer (development):**

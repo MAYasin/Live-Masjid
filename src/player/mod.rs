@@ -566,11 +566,12 @@ impl Player {
         let m = self.media.as_ref().filter(|m| m.token == token)?;
         match ev {
             RecordingEvent::Started => None,
-            // A surah finished: continue with the next one (in the playlist; past its end only
-            // with repeat).
-            RecordingEvent::Ended(None) if m.neighbour(1).is_some() => {
+            // A surah finished: continue with the next one in its playlist (past its end only
+            // with repeat), or after a single surah only with "Continue to next surah".
+            RecordingEvent::Ended(None) if m.after_end(self.app.settings().quran_continue).is_some() => {
+                let continue_single = self.app.settings().quran_continue;
                 let m = self.media.take()?;
-                let (surah, playlist) = m.neighbour(1)?;
+                let (surah, playlist) = m.after_end(continue_single)?;
                 let reciter = m.surah?.reciter;
                 let title = self.start_quran(QuranStart {
                     reciter,
@@ -1361,9 +1362,22 @@ mod tests {
     }
 
     #[test]
+    fn a_finished_single_surah_stops_by_default() {
+        let (app, _dir) = fx();
+        select(&app, true);
+        let mut p = player(&app);
+        play_surah(&mut p, 112);
+        let t = p.media.as_ref().unwrap().token;
+        assert_eq!(p.on_media_event(t, RecordingEvent::Ended(None)), Some(Trigger::Poll), "stops, back to live");
+        assert!(p.media.is_none());
+        assert!(!logged(&app, "▶ Quran: 113."));
+    }
+
+    #[test]
     fn a_finished_surah_moves_to_the_next() {
         let (app, _dir) = fx();
         select(&app, true);
+        app.update_settings(|s| s.quran_continue = true).unwrap();
         let mut p = player(&app);
         play_surah(&mut p, 113);
         let t = p.media.as_ref().unwrap().token;

@@ -322,6 +322,70 @@ pub fn parse(xml: &str) -> Vec<Recording> {
         .collect()
 }
 
+// ------------------------------------------------------------------ download names
+
+/// A feed date such as "Sat, 05 Dec 2026 12:29:55 SAST" as local wall time
+/// (year, month, day, hour, minute). The zone name is ignored: the feed uses the masjid's time.
+pub fn published_parts(published: &str) -> Option<(i64, u32, u32, u32, u32)> {
+    const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    let rest = published.split_once(',').map_or(published, |(_, r)| r);
+    let mut it = rest.split_whitespace();
+    let day: u32 = it.next()?.parse().ok()?;
+    let mon = it.next()?.get(..3)?.to_ascii_lowercase();
+    let month = u32::try_from(MONTHS.iter().position(|m| *m == mon)? + 1).ok()?;
+    let year: i64 = it.next()?.parse().ok()?;
+    let mut hm = it.next()?.split(':');
+    let hour: u32 = hm.next()?.parse().ok()?;
+    let minute: u32 = hm.next()?.parse().ok()?;
+    ((1..=31).contains(&day) && hour < 24 && minute < 60).then_some((year, month, day, hour, minute))
+}
+
+/// Unix milliseconds of a local wall time, for a zone `offset_s` east of UTC.
+pub fn local_to_ms((y, m, d, hh, mm): (i64, u32, u32, u32, u32), offset_s: i64) -> Option<u64> {
+    // Days from 1970-01-01 (H. Hinnant's days_from_civil).
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = i64::from((m + 9) % 12);
+    let doy = (153 * mp + 2) / 5 + i64::from(d) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let secs = days * 86_400 + i64::from(hh) * 3600 + i64::from(mm) * 60 - offset_s;
+    u64::try_from(secs).ok().map(|s| s * 1000)
+}
+
+/// A readable file name for a recording: "Lakewood Estate Masjid - Zuhr - Sat 5 Dec 2026 12.29.mp3".
+/// `masjid` is the masjid's name (only the part before the first comma is used); without a
+/// parseable date the feed title is used instead.
+pub fn file_name(masjid: &str, rec: &Recording, salah: Option<&str>) -> String {
+    const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let name = masjid.split(',').next().unwrap_or("").trim();
+    let when = rec.published.as_deref().and_then(published_parts).and_then(|p| {
+        let (y, m, d, hh, mm) = p;
+        let days = local_to_ms(p, 0)? / 86_400_000;
+        let weekday = WEEKDAYS[usize::try_from((days + 4) % 7).ok()?];
+        let month = MONTHS.get(usize::try_from(m).ok()? - 1)?;
+        Some(format!("{weekday} {d} {month} {y} {hh:02}.{mm:02}"))
+    });
+    let parts: Vec<&str> =
+        [Some(name), salah, Some(when.as_deref().unwrap_or(&rec.title))].into_iter().flatten().filter(|p| !p.is_empty()).collect();
+    format!("{}.mp3", safe_name(&parts.join(" - ")))
+}
+
+/// Keep a file name valid on every system: no path or reserved characters, no control
+/// characters, at most 120 characters.
+fn safe_name(s: &str) -> String {
+    let cleaned: String = s
+        .chars()
+        .map(|c| if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { ' ' } else { c })
+        .collect();
+    let squeezed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed: String = squeezed.chars().take(120).collect();
+    let trimmed = trimmed.trim_matches(|c: char| c == '.' || c == ' ').to_string();
+    if trimmed.is_empty() { "Recording".into() } else { trimmed }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -378,7 +442,9 @@ mod tests {
         assert_eq!(super::short_id("https://x/a.mp3").len(), 16);
     }
 
-    use super::{FAILED_TTL, FRESH_MS, KEEP_MOUNTS, NOT_FOUND_TTL, Saved, Store, outcome};
+    use super::{
+        FAILED_TTL, FRESH_MS, KEEP_MOUNTS, NOT_FOUND_TTL, Recording, Saved, Store, file_name, local_to_ms, outcome, published_parts,
+    };
     use crate::integrations::Fetched;
     use std::time::Duration;
 
@@ -539,5 +605,46 @@ mod tests {
         let l = super::list_from(&app, "broken", url).await;
         assert!(l.stale && l.status == "ok");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn rec(title: &str, published: Option<&str>) -> Recording {
+        Recording {
+            id: "i".into(),
+            title: title.into(),
+            url: String::new(),
+            published: published.map(Into::into),
+            size_bytes: None,
+            duration_s: None,
+        }
+    }
+
+    #[test]
+    fn feed_dates_are_read_as_local_time() {
+        assert_eq!(published_parts("Sat, 05 Dec 2026 12:29:55 SAST"), Some((2026, 12, 5, 12, 29)));
+        assert_eq!(published_parts("5 December 2026 04:46"), Some((2026, 12, 5, 4, 46)));
+        assert_eq!(published_parts("Sat, 05 Foo 2026 12:29:55"), None);
+        assert_eq!(published_parts("Sat, 32 Dec 2026 12:29"), None);
+        assert_eq!(published_parts("Sat, 05 Dec 2026"), None);
+        assert_eq!(published_parts(""), None);
+        // 2026-12-05 12:29 at UTC+2 is 10:29 UTC.
+        assert_eq!(local_to_ms((2026, 12, 5, 12, 29), 7200), Some(1_796_466_540_000));
+        assert_eq!(local_to_ms((1970, 1, 1, 0, 0), 0), Some(0));
+        assert_eq!(local_to_ms((2024, 2, 29, 0, 0), 0), Some(1_709_164_800_000), "leap day");
+        assert_eq!(local_to_ms((1969, 12, 31, 0, 0), 0), None, "before 1970");
+    }
+
+    #[test]
+    fn download_names_are_readable_and_safe() {
+        let r = rec("Recording Sat, 05 Dec 2026 12:29:55 SAST", Some("Sat, 05 Dec 2026 12:29:55 SAST"));
+        assert_eq!(
+            file_name("Lakewood Estate Masjid, Ormonde, Jhb, RSA", &r, Some("Zuhr")),
+            "Lakewood Estate Masjid - Zuhr - Sat 5 Dec 2026 12.29.mp3"
+        );
+        assert_eq!(file_name("Lakewood Estate Masjid", &r, None), "Lakewood Estate Masjid - Sat 5 Dec 2026 12.29.mp3");
+        let odd = rec("Talk: a/b \"part\" 1?", None);
+        assert_eq!(file_name("", &odd, None), "Talk a b part 1.mp3");
+        assert_eq!(file_name("", &rec("...", None), None), "Recording.mp3");
+        let long = rec(&"x".repeat(300), None);
+        assert_eq!(file_name("M", &long, None).chars().count(), 120 + 4);
     }
 }

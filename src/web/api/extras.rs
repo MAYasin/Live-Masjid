@@ -3,12 +3,13 @@
 
 use crate::integrations::{recordings, salah, valid_mount};
 use crate::state::{App, PlayerCmd};
-use crate::sync::RwLockExt;
+use crate::sync::{LockExt, RwLockExt};
 use crate::web::{ApiError, ApiResult, ok};
 use axum::Json;
 use axum::extract::{Query, State};
 use serde::Deserialize;
 use serde_json::json;
+use std::time::Duration;
 
 #[derive(Deserialize)]
 pub struct MountQuery {
@@ -67,9 +68,129 @@ pub async fn salah_board(State(app): State<App>, Json(c): Json<BoardChoice>) -> 
     Ok(Json(salah::get(&app, &c.mount).await))
 }
 
-pub async fn recording_list(State(app): State<App>, Query(q): Query<MountQuery>) -> ApiResult<Json<recordings::RecordingList>> {
+/// How far a recording's time may be from a broadcast's start to share its salah label.
+const SALAH_WINDOW_MS: u64 = 15 * 60_000;
+
+/// The salah of the broadcast a recording captured (from the play history), if it was heard here.
+fn recording_salah(app: &App, mount: &str, rec: &recordings::Recording) -> Option<String> {
+    let parts = recordings::published_parts(rec.published.as_deref()?)?;
+    let at = recordings::local_to_ms(parts, crate::salah_match::utc_offset_s())?;
+    app.history.locked().salah_near(mount, at, SALAH_WINDOW_MS)
+}
+
+/// The list, each item with the salah it belongs to when the history knows it.
+pub async fn recording_list(State(app): State<App>, Query(q): Query<MountQuery>) -> ApiResult<Json<serde_json::Value>> {
     let mount = mount_or_selected(&app, q)?;
-    Ok(Json(recordings::list(&app, &mount).await))
+    let list = recordings::list(&app, &mount).await;
+    let salah: Vec<Option<String>> = list.items.iter().map(|r| recording_salah(&app, &mount, r)).collect();
+    let mut v = serde_json::to_value(&list).map_err(ApiError::bad)?;
+    if let Some(items) = v.get_mut("items").and_then(|i| i.as_array_mut()) {
+        for (item, label) in items.iter_mut().zip(salah) {
+            if let (Some(obj), Some(label)) = (item.as_object_mut(), label) {
+                obj.insert("salah".into(), json!(label));
+            }
+        }
+    }
+    Ok(Json(v))
+}
+
+/// Downloads running at once (each streams through the Pi's Wi-Fi).
+static DOWNLOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+const MAX_DOWNLOADS: usize = 2;
+
+/// Counts a running download; the count drops when the response body is finished or dropped.
+struct DownloadSlot;
+impl DownloadSlot {
+    fn take() -> Option<Self> {
+        use std::sync::atomic::Ordering;
+        let n = DOWNLOADS.fetch_add(1, Ordering::SeqCst);
+        if n >= MAX_DOWNLOADS {
+            DOWNLOADS.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        Some(Self)
+    }
+}
+impl Drop for DownloadSlot {
+    fn drop(&mut self) {
+        DOWNLOADS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// `Content-Disposition` for `name`: a plain ASCII fallback plus the UTF-8 name (RFC 6266).
+fn attachment(name: &str) -> String {
+    let ascii: String = name.chars().map(|c| if c.is_ascii() && c != '"' && !c.is_ascii_control() { c } else { '_' }).collect();
+    let mut encoded = String::new();
+    for b in name.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            encoded.push(char::from(b));
+        } else {
+            encoded.push_str(&format!("%{b:02X}"));
+        }
+    }
+    format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
+}
+
+/// Download a listed recording through the Pi, saved under a readable name
+/// ("Lakewood Estate Masjid - Zuhr - Sat 5 Dec 2026 12.29.mp3"). Only listed ids, never a URL.
+pub async fn recording_download(State(app): State<App>, Query(r): Query<RecordingRef>) -> Result<axum::response::Response, ApiError> {
+    if !valid_mount(&r.mount) {
+        return Err(ApiError::bad("invalid masjid"));
+    }
+    let rec = recordings::find(&app, &r.mount, &r.id).await.ok_or_else(|| ApiError::bad("recording not found; refresh the list"))?;
+    let masjid = app.catalog.read_lock().iter().find(|s| s.mount == r.mount).map(|s| s.name.clone()).unwrap_or_default();
+    let name = recordings::file_name(&masjid, &rec, recording_salah(&app, &r.mount, &rec).as_deref());
+    let mut cmd = tokio::process::Command::new("curl");
+    // Gentle on the Pi's shared Wi-Fi/Bluetooth chip, like the Quran downloads.
+    cmd.args(["-sSfL", "--max-time", "3600", "--limit-rate", "1M", "-A", crate::integrations::USER_AGENT, &rec.url]);
+    stream_download(cmd, &name).await
+}
+
+/// Run `cmd` (which writes the file to stdout) and stream its output as an attachment named `name`.
+async fn stream_download(mut cmd: tokio::process::Command, name: &str) -> Result<axum::response::Response, ApiError> {
+    use axum::http::header;
+    use axum::response::IntoResponse;
+    use tokio::io::AsyncReadExt;
+    let slot = DownloadSlot::take().ok_or_else(|| ApiError::bad("Two downloads are already running; try again when one finishes"))?;
+    let unavailable = || ApiError::bad("Couldn't fetch this recording from livemasjid.com");
+    let mut child = cmd
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| unavailable())?;
+    let mut out = child.stdout.take().ok_or_else(unavailable)?;
+    // Wait for the first bytes so a failed fetch is an error, not an empty file.
+    let mut first = vec![0u8; 64 * 1024];
+    let n =
+        tokio::time::timeout(Duration::from_secs(30), out.read(&mut first)).await.map_err(|_| unavailable())?.map_err(|_| unavailable())?;
+    if n == 0 {
+        return Err(unavailable());
+    }
+    first.truncate(n);
+    let stream = futures_util::stream::unfold((child, out, Some(first), slot), |(child, mut out, first, slot)| async move {
+        if let Some(b) = first {
+            return Some((Ok::<_, std::io::Error>(bytes::Bytes::from(b)), (child, out, None, slot)));
+        }
+        let mut buf = vec![0u8; 64 * 1024];
+        match out.read(&mut buf).await {
+            Ok(0) => None,
+            Ok(n) => {
+                buf.truncate(n);
+                Some((Ok(bytes::Bytes::from(buf)), (child, out, None, slot)))
+            }
+            Err(e) => Some((Err(e), (child, out, None, slot))),
+        }
+    });
+    Ok((
+        [
+            (header::CONTENT_TYPE, "audio/mpeg".to_string()),
+            (header::CONTENT_DISPOSITION, attachment(name)),
+            (header::CACHE_CONTROL, "no-store".to_string()),
+        ],
+        axum::body::Body::from_stream(stream),
+    )
+        .into_response())
 }
 
 #[derive(Deserialize)]
@@ -357,7 +478,8 @@ mod tests {
         let app = app();
         cache_recordings(&app, "m");
         let Json(list) = super::recording_list(State(app.clone()), Query(MountQuery { mount: Some("m".into()) })).await.ok().expect("list");
-        assert_eq!(list.items.len(), 1);
+        assert_eq!(list["items"].as_array().map(Vec::len), Some(1));
+        assert!(list["items"][0].get("salah").is_none(), "no date, so no salah");
 
         let play = |mount: &str, id: &str| super::play(State(app.clone()), Json(PlayReq { mount: mount.into(), id: id.into() }));
         assert!(play("a/b", "r1").await.is_err());
@@ -371,6 +493,77 @@ mod tests {
         let Json(v) = url("m", "r1").await.ok().expect("url");
         assert_eq!(v["url"], "https://cdn.livemasjid.com/m/esha.mp3");
         assert_eq!(v["title"], "Esha");
+    }
+
+    #[tokio::test]
+    async fn a_recording_gets_the_salah_of_the_broadcast_it_captured() {
+        let app = app();
+        let id = app.history.locked().begin("m", "M", "opus", "poll");
+        app.history.locked().set_salah(id, Some("Asr".into()));
+        let start = app.history.locked().recent(1, None)[0].start_ms;
+        // The feed's date in local time, a few minutes before the session started.
+        let local = i64::try_from(start / 1000).unwrap() + crate::salah_match::utc_offset_s() - 120;
+        let (h, mi) = (local.rem_euclid(86_400) / 3600, local.rem_euclid(3600) / 60);
+        let date = crate::history::local_date(start - 120_000, crate::salah_match::utc_offset_s());
+        let (y, mo, d) = (&date[0..4], &date[5..7], &date[8..10]);
+        const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        let published = format!("Day, {d} {} {y} {h:02}:{mi:02}:00 SAST", MONTHS[mo.parse::<usize>().unwrap() - 1]);
+        let rec = Recording {
+            id: "r2".into(),
+            title: "T".into(),
+            url: "https://cdn.x/a.mp3".into(),
+            published: Some(published),
+            size_bytes: None,
+            duration_s: None,
+        };
+        app.integrations.recordings.put(
+            "m",
+            RecordingList { status: "ok".into(), mount: "m".into(), items: vec![rec], ..Default::default() },
+            HOUR,
+        );
+        let Json(list) = super::recording_list(State(app.clone()), Query(MountQuery { mount: Some("m".into()) })).await.ok().expect("list");
+        assert_eq!(list["items"][0]["salah"], "Asr");
+    }
+
+    #[test]
+    fn attachment_names_survive_any_browser() {
+        assert_eq!(super::attachment("A - B.mp3"), "attachment; filename=\"A - B.mp3\"; filename*=UTF-8''A%20-%20B.mp3");
+        assert_eq!(super::attachment("Jumu'ah ā.mp3"), "attachment; filename=\"Jumu'ah _.mp3\"; filename*=UTF-8''Jumu%27ah%20%C4%81.mp3");
+    }
+
+    #[tokio::test]
+    async fn downloads_stream_through_the_pi_with_a_name() {
+        use axum::body::to_bytes;
+        let app = app();
+        cache_recordings(&app, "m");
+        let get = |mount: &str, id: &str| {
+            super::recording_download(State(app.clone()), Query(RecordingRef { mount: mount.into(), id: id.into() }))
+        };
+        assert!(get("a/b", "r1").await.is_err(), "bad mount");
+        assert!(get("m", "unknown").await.is_err(), "only listed recordings");
+
+        // The streaming part, with a local command instead of curl (nothing leaves the host).
+        let sh = |script: &str| {
+            let mut c = tokio::process::Command::new("sh");
+            c.args(["-c", script]);
+            c
+        };
+        let res = super::stream_download(sh("printf 'ID3data'; printf 'more'"), "M - Esha.mp3").await.ok().expect("streams");
+        assert_eq!(res.headers()["content-type"], "audio/mpeg");
+        assert!(res.headers()["content-disposition"].to_str().unwrap().contains("filename=\"M - Esha.mp3\""));
+        let body = to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        assert!(body.starts_with(b"ID3data"));
+        assert!(super::stream_download(sh("exit 22"), "x.mp3").await.is_err(), "a failed fetch is an error, not an empty file");
+        assert!(super::stream_download(tokio::process::Command::new("/no/such/program"), "x.mp3").await.is_err());
+
+        // At most two at once; a slot frees when its response is dropped.
+        let a = super::stream_download(sh("printf a; sleep 5"), "a.mp3").await.ok().expect("first");
+        let b = super::stream_download(sh("printf b; sleep 5"), "b.mp3").await.ok().expect("second");
+        assert!(super::stream_download(sh("printf c"), "c.mp3").await.is_err(), "third refused");
+        drop(a);
+        let c = super::stream_download(sh("printf c"), "c.mp3").await;
+        assert!(c.is_ok(), "a slot came free");
+        drop((b, c));
     }
 
     #[tokio::test]

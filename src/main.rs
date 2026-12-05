@@ -31,6 +31,9 @@ pub const VERSION: &str = match option_env!("LIVEMASJID_BUILD") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
+/// When this build was made (Unix seconds; CI uses the commit time). Unset in plain `cargo` builds.
+pub const BUILT: Option<&str> = option_env!("LIVEMASJID_BUILT");
+
 /// What the command line asks for. `--version` wins over everything else.
 enum Cli {
     Version,
@@ -119,6 +122,7 @@ async fn run() -> anyhow::Result<()> {
         quran_resume: None,
         quran_pending: None,
         quran_volume: settings.quran_volume,
+        quran_continue: settings.quran_continue,
         browser_listening: settings.browser_listening,
         buffer_ms: 0,
     };

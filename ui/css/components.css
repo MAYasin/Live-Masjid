@@ -33,6 +33,7 @@
   transition: background .12s, opacity .12s;
 }
 .btn:hover { background: var(--hover); }
+a.btn { text-decoration: none; }
 .btn svg { width: 15px; height: 15px; }
 .btn.primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 .btn.primary:hover { opacity: .88; }
@@ -118,6 +119,9 @@ input[type=range]:disabled { opacity: .5; }
   .item.wrap { flex-wrap: wrap; }
   .item.wrap .item-actions { width: 100%; }
   .item.wrap .item-actions .btn { flex: 1; }
+  /* Download shrinks to its icon so the two Play buttons keep their words at 375 px. */
+  .item.wrap .item-actions .btn.dl { flex: none; padding: 0 10px; }
+  .item.wrap .item-actions .btn.dl span { display: none; }
 }
 
 /* stat grid */

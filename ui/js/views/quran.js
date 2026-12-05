@@ -237,7 +237,10 @@ async function saveDraft(e) {
 // ------------------------------------------------------------------ wiring
 
 export function init() {
-  miniplayer.mount($("#quran-player"));
+  $("#quran-continue").addEventListener("change", (e) => {
+    const on = e.target.checked;
+    runAction(null, () => api("settings", { quran_continue: on }), on ? "Surahs play on, one after another" : "Playback stops after each surah");
+  });
   $("#quran-list").addEventListener("click", (e) => {
     const b = e.target.closest("[data-surah]");
     if (!b) return;
@@ -313,7 +316,7 @@ export function init() {
     runAction(e.currentTarget, () => api("quran/delete", {}), (r) => `Removed ${r.removed} surahs`).then(load);
   });
   subscribe((s) => {
-    miniplayer.update($("#quran-player"), s, { quranOnly: true, volume: true });
+    $("#quran-continue").checked = Boolean(s.quran_continue);
     if (!isOpen("quran")) return;
     // Highlight what's playing when it changes (next in the playlist).
     const now = playing(s);

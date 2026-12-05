@@ -36,6 +36,7 @@ pub struct SettingsPatch {
     live_delay_s: Option<u32>,
     auto_update: Option<bool>,
     quran_volume: Option<u8>,
+    quran_continue: Option<bool>,
     poll_secs: Option<u64>,
     fallback_output: Option<String>,
     bt_quality: Option<String>,
@@ -80,6 +81,9 @@ pub async fn settings(State(app): State<App>, Json(p): Json<SettingsPatch>) -> A
         }
         if let Some(v) = p.quran_volume {
             s.quran_volume = v.min(100);
+        }
+        if let Some(v) = p.quran_continue {
+            s.quran_continue = v;
         }
         if let Some(v) = p.poll_secs {
             s.poll_secs = v;
