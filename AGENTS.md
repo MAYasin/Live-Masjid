@@ -38,8 +38,11 @@ that aren't obvious from the code.
   The masjid card on Now always shows the broadcast (and "Listen on this device" for live).
 - **Player bar (2026-12-05, chosen by the owner):** everything else that plays has one bar fixed at the bottom of every page
   (`ui/js/miniplayer.js`, `#player-bar`: above the tab bar on phones, beside the sidebar from 900 px; `body.has-player` adds room
-  under the page). Two parts, each shown only while in use: **speaker** (Quran or a recording on the Pi, from the status) and
-  **this device** (a recording played with "Play here", from `local.js`). Collapsed: title, play/pause, stop, a 2 px progress line;
+  under the page). Two parts, each shown only while in use: **speaker** (from the status) and **this device** (a recording
+  played with "Play here", from `local.js`). The speaker part shows the **live broadcast** while the phase is connecting/playing/
+  reconnecting, except on Now (`body[data-page]`, set by `go()`, which calls `miniplayer.refresh()`; never `data-view`, which the router treats as a link), where the masjid card shows it:
+  stop (`player/stop`), the broadcast volume behind the chevron, the title opens Now, and a note when the Quran waits for it.
+  Otherwise it shows the Quran or a recording. Collapsed: title, play/pause, stop, a 2 px progress line;
   the title or chevron opens seek, previous/next, speed, Quran volume and "Continue to next surah". There are no per-page player cards.
 - **Recording downloads (2026-12-05):** `/api/recordings/download?mount=&id=` streams the file through the Pi (`curl --limit-rate 1M`,
   at most 2 at once, listed ids only) as `Content-Disposition: attachment` named `<masjid> - <salah> - <Sat 5 Dec 2026 12.29>.mp3`

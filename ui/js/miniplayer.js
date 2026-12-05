@@ -1,9 +1,11 @@
 // The player bar: one compact bar fixed at the bottom of every page (above the phone tab bar,
 // beside the sidebar on wide screens). It has two parts, each shown only while in use:
 //
-//  - Speaker: what the Pi plays besides the broadcast (a Quran surah/playlist or a recording),
-//    from the live status. Play/pause and stop are always at hand; tapping the title (or the
-//    chevron) opens seek, previous/next, speed, the Quran volume and "Continue to next surah".
+//  - Speaker: what the Pi's speaker plays, from the live status. The live broadcast (while it
+//    plays; not on the Now page, whose masjid card already shows it): stop, and the broadcast
+//    volume behind the chevron; the title opens Now. Otherwise a Quran surah/playlist or a
+//    recording: play/pause and stop are always at hand; tapping the title (or the chevron) opens
+//    seek, previous/next, speed, the Quran volume and "Continue to next surah".
 //  - This device: a recording played here with "Play here" (local.js), with play/pause, stop
 //    and seek.
 //
@@ -25,8 +27,16 @@ const CONFIRM_MS = 4000;
 const SPEEDS = [1, 1.25, 1.5, 1.75, 2, 0.75];
 const speedLabel = (v) => `${Number(v.toFixed(2))}×`;
 
+let navigate = () => {}; // the router's go()
 let box = null; // the speaker part
 let dev = null; // the "this device" part
+/** Phases in which the speaker plays (or is about to play) the live broadcast. */
+const LIVE_PHASES = ["connecting", "playing", "reconnecting"];
+
+/** Re-render after navigation (the broadcast is shown everywhere except on Now). */
+export function refresh() {
+  if (box?._status) render();
+}
 
 /** Show `title` as starting right away (a Play button was tapped). */
 export function starting(title, kind = "quran") {
@@ -43,8 +53,9 @@ export function cancelStarting() {
   }
 }
 
-/** Build the bar once and follow the live status and local playback. */
-export function init() {
+/** Build the bar once and follow the live status and local playback. `go` is the router. */
+export function init(go) {
+  if (go) navigate = go;
   const bar = $("#player-bar");
   box = bar.querySelector("#pb-speaker");
   dev = bar.querySelector("#pb-device");
@@ -152,7 +163,8 @@ function mountSpeaker() {
     paintVolume(Number(vol.value));
     clearTimeout(volTimer);
     volTimer = setTimeout(() => {
-      runAction(null, () => api("settings", { quran_volume: Number(vol.value) })).finally(() => { box._volBusy = false; });
+      // The broadcast and the Quran each have their own volume.
+      runAction(null, () => api("settings", { [box._volKey]: Number(vol.value) })).finally(() => { box._volBusy = false; });
     }, 120);
   });
 
@@ -180,7 +192,9 @@ function mountSpeaker() {
     const q = s?.quran_resume;
     switch (b.dataset.act) {
       case "expand":
-        toggleOpen(box);
+        // The broadcast's controls live on Now; its title goes there.
+        if (box._live && b.classList.contains("pb-text")) navigate("now");
+        else toggleOpen(box);
         break;
       case "toggle":
         if (r) optimistic({ paused: !r.paused }, api("recordings/pause", { pause: !r.paused }));
@@ -193,6 +207,18 @@ function mountSpeaker() {
         break;
       }
       case "stop":
+        if (box._live) {
+          box._liveStop = Date.now() + CONFIRM_MS;
+          render();
+          api("player/stop", {}).then(() => toast("Stopped until the next broadcast")).catch((err) => {
+            box._liveStop = 0;
+            render();
+            toast(err.message);
+          });
+          break;
+        }
+        optimistic({ stopped: true }, api("recordings/stop", {}));
+        break;
       case "dismiss":
         optimistic({ stopped: true }, api("recordings/stop", {}));
         break;
@@ -273,9 +299,25 @@ function paintVolume(v) {
   box._f("volval").textContent = v;
 }
 
+/** Is the broadcast what the bar should show? (Playing, not just stopped here, not on Now.) */
+function liveShown(s) {
+  if (!LIVE_PHASES.includes(s?.phase)) {
+    box._liveStop = 0;
+    return false;
+  }
+  if (box._liveStop && Date.now() < box._liveStop) return false;
+  return document.body.dataset.page !== "now";
+}
+
 function render() {
   const s = box._status;
   const f = box._f;
+  box._live = liveShown(s);
+  if (box._live) {
+    renderLive(s);
+    return;
+  }
+  box.classList.remove("live");
   const r = effective();
   const q = box._opt?.stopped ? null : s?.quran_resume;
   const pending = s?.quran_pending;
@@ -289,6 +331,8 @@ function render() {
   // The Quran has its own volume (recitations are louder than broadcasts).
   const quranOn = (r && r.kind === "quran") || (!r && q);
   f("volume").hidden = !quranOn;
+  box._volKey = "quran_volume";
+  f("vol").setAttribute("aria-label", "Quran volume");
   if (quranOn && !box._volBusy && s) {
     f("vol").value = String(s.quran_volume ?? 100);
     paintVolume(s.quran_volume ?? 100);
@@ -313,6 +357,8 @@ function render() {
     return;
   }
   box.querySelector(".pb-chev").hidden = false;
+  box.querySelector('[data-act="toggle"]').hidden = false;
+  box.querySelector(".pb-text").title = "More controls";
 
   if (r) {
     const quran = r.kind === "quran";
@@ -359,6 +405,41 @@ function render() {
     f("bar").style.width = "0";
     box._clock = null;
   }
+}
+
+/** The live broadcast: masjid name, stop, and its volume behind the chevron. */
+function renderLive(s) {
+  const f = box._f;
+  box.hidden = false;
+  box.classList.add("live");
+  layout();
+  f("source").innerHTML = `<span class="dot live"></span>On the speaker · Live`;
+  f("title").textContent = s.station_name ?? s.mount ?? "Live broadcast";
+  const notes = [];
+  if (s.phase === "connecting") notes.push("Connecting…");
+  if (s.phase === "reconnecting") notes.push("Reconnecting…");
+  if (s.quran_resume) notes.push(`"${s.quran_resume.title}" continues after the broadcast`);
+  else if (s.quran_pending) notes.push(`"${s.quran_pending}" starts when the broadcast ends`);
+  f("note").hidden = !notes.length;
+  f("note").textContent = notes.join(" · ");
+  f("quick").hidden = false;
+  box.querySelector('[data-act="toggle"]').hidden = true;
+  box.querySelector(".pb-chev").hidden = false;
+  box.querySelector(".pb-text").title = "Open Now playing";
+  f("resume").hidden = true;
+  f("seekrow").hidden = true;
+  f("controls").hidden = true;
+  f("controw").hidden = true;
+  f("volume").hidden = false;
+  box._volKey = "volume";
+  f("vol").setAttribute("aria-label", "Broadcast volume");
+  if (!box._volBusy) {
+    f("vol").value = String(s.volume ?? 85);
+    paintVolume(s.volume ?? 85);
+  }
+  box._hasDur = false;
+  f("bar").style.width = "0";
+  box._clock = null;
 }
 
 // ------------------------------------------------------------------ this device

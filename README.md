@@ -45,7 +45,7 @@ power cuts and network drop-outs.
 | 🕓 **Salah times** | Adhān and iqāmah, Jumu'ah, upcoming changes, the Hijri date and a countdown to the next salah |
 | 🎙️ **Recordings** | Play past broadcasts of any masjid on the speaker or your phone, or download them with a readable name (masjid, salah, date). A live broadcast always takes over |
 | 📖 **Quran** | About 240 reciters, playlists with repeat and weekly schedules, downloaded to the Pi for offline playback |
-| ⏯️ **Player bar** | Whatever plays besides the broadcast (Quran, a recording, or a recording on your phone) has one player at the bottom of every page |
+| ⏯️ **Player bar** | What the speaker plays (the live broadcast, the Quran or a recording) and a recording on your phone, in one player at the bottom of every page |
 | 🎧 **Listen in the browser** | Optionally hear the stream on your phone, in sync with the speaker or at the lowest delay |
 | 🔄 **Self-updating** | Hourly check, signed releases, health check and rollback. See the release and install dates in **Settings › Updates** |
 

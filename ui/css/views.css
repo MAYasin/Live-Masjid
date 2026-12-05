@@ -148,6 +148,7 @@
 .pb-option > span { display: flex; flex-direction: column; min-width: 0; }
 .pb-option b { font-weight: 600; }
 .pb-part .mp-resume { margin-top: 8px; }
+.mp-source .dot.live { margin: 0 6px 1px 0; background: var(--live); vertical-align: middle; }
 /* Room under the page for the bar, and the toast above it. */
 body.has-player .content { padding-bottom: calc(84px + 72px + env(safe-area-inset-bottom)); }
 body.has-player .toast { bottom: calc(76px + 72px + env(safe-area-inset-bottom)); }
