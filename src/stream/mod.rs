@@ -18,7 +18,7 @@ mod stretch;
 
 pub use decode::Codec;
 
-use crate::net::{OpenError, STREAM_HOSTS, StreamConn, open_stream};
+use crate::net::{OpenError, StreamConn, open_stream, stream_hosts};
 use crate::sink::SinkHandle;
 use buffer::ByteQueue;
 use ogg::{Feed, OggFilter};
@@ -83,14 +83,14 @@ const DROP_GRACE: Duration = Duration::from_secs(30);
 /// While no stream server answers at all (our own network is down), keep retrying this long.
 const NETWORK_GRACE: Duration = Duration::from_secs(10 * 60);
 
-pub fn candidates(mount: &str, codec: &str) -> Vec<(&'static str, u16, String)> {
+pub fn candidates(mount: &str, codec: &str) -> Vec<(String, u16, String)> {
     let base = mount.trim_start_matches('/');
     let (ogg, mp3) = match base.strip_suffix(".mp3") {
         Some(b) => (b.to_string(), base.to_string()),
         None => (base.to_string(), format!("{base}.mp3")),
     };
     let order = if codec == "mp3" { [&mp3, &ogg] } else { [&ogg, &mp3] };
-    STREAM_HOSTS.iter().flat_map(|(h, p)| order.iter().map(move |m| (*h, *p, format!("/{m}")))).collect()
+    stream_hosts().into_iter().flat_map(|(h, p)| order.iter().map(move |m| (h.clone(), p, format!("/{m}"))).collect::<Vec<_>>()).collect()
 }
 
 fn codec_of(c: &StreamConn) -> Codec {
@@ -116,7 +116,7 @@ fn run_session(p: &SessionParams) {
 }
 
 /// A session over the given candidate servers (tests point these at a local fake Icecast).
-fn run_session_on(p: &SessionParams, cands: &[(&'static str, u16, String)], drop_grace: Duration) {
+fn run_session_on(p: &SessionParams, cands: &[(String, u16, String)], drop_grace: Duration) {
     let mut conn = match connect(p, cands, p.start_grace, None) {
         Ok(c) => c,
         Err(reason) => return end(p, reason),
@@ -373,12 +373,7 @@ fn retry_wait_ms(attempt: u32) -> u64 {
 }
 
 /// Connect to the first live candidate, retrying for up to `grace`.
-fn connect(
-    p: &SessionParams,
-    cands: &[(&'static str, u16, String)],
-    grace: Duration,
-    prefer: Option<Codec>,
-) -> Result<StreamConn, EndReason> {
+fn connect(p: &SessionParams, cands: &[(String, u16, String)], grace: Duration, prefer: Option<Codec>) -> Result<StreamConn, EndReason> {
     let mut order: Vec<_> = cands.iter().collect();
     if let Some(c) = prefer {
         order.sort_by_key(|(_, _, path)| path_codec(path) != c);
@@ -436,9 +431,11 @@ mod tests {
     #[test]
     fn candidate_order() {
         let c = super::candidates("lakewood", "auto");
-        assert_eq!(c[0], ("livemasjid.com", 8000, "/lakewood".to_string()));
+        assert_eq!((c[0].1, c[0].2.as_str()), (8000, "/lakewood"));
         assert_eq!(c[1].2, "/lakewood.mp3");
-        assert_eq!(c[2].0, "relay2.livemasjid.com");
+        assert_eq!(c[0].0, c[1].0, "both codecs on a server before the next server");
+        assert_ne!(c[2].0, c[0].0);
+        assert!(c.iter().any(|x| x.0 == "livemasjid.com"), "the origin as the last resort");
         assert_eq!(super::candidates("lakewood", "mp3")[0].2, "/lakewood.mp3");
         assert_eq!(super::candidates("annoor.mp3", "auto")[0].2, "/annoor");
     }
@@ -525,8 +522,8 @@ mod tests {
         (port, rx)
     }
 
-    fn local(port: u16, path: &str) -> Vec<(&'static str, u16, String)> {
-        vec![("127.0.0.1", port, path.to_string())]
+    fn local(port: u16, path: &str) -> Vec<(String, u16, String)> {
+        vec![("127.0.0.1".to_string(), port, path.to_string())]
     }
 
     fn temp_app() -> (std::path::PathBuf, crate::state::App) {
@@ -749,7 +746,7 @@ mod tests {
         let (dir, app) = temp_app();
         let (p, _rx) = params(&app);
         let port = refused_port();
-        let cands = vec![("127.0.0.1", port, "/m".to_string()), ("127.0.0.1", port, "/m.mp3".to_string())];
+        let cands = vec![("127.0.0.1".to_string(), port, "/m".to_string()), ("127.0.0.1".to_string(), port, "/m.mp3".to_string())];
 
         // Before audio: nothing reachable means not live.
         assert!(matches!(connect(&p, &cands, Duration::ZERO, None), Err(EndReason::NotLive)));

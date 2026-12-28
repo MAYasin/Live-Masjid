@@ -33,8 +33,8 @@ pub struct Settings {
     /// Let people who open the UI play the stream / recordings on their own device (on by default).
     /// The Pi's own output is unaffected.
     pub browser_listening: bool,
-    /// Icecast status poll interval in seconds: how the app notices a broadcast (with the direct probe as a backup).
-    /// Kept polite: the livemasjid.com page itself polls every 60 s.
+    /// Seconds between status checks around salah times (30–120; every 60 s at other times,
+    /// see `monitor::poll`). Kept polite: livemasjid's own page polls every 60 s.
     pub poll_secs: u64,
     /// Salah times source per masjid (mount → masjidboardlive board id, or "none" for
     /// masjidscreen only). Masjids not listed are matched automatically.
@@ -70,7 +70,7 @@ impl Default for Settings {
             live_delay_s: 20,
             bt_quality: "high".into(),
             browser_listening: true,
-            poll_secs: 20,
+            poll_secs: 30,
             salah_boards: Default::default(),
             quran_reciter: crate::quran::DEFAULT_RECITER.into(),
             auto_update: true,
@@ -118,7 +118,7 @@ impl Settings {
 
     pub fn sanitize(&mut self) {
         self.volume = self.volume.min(100);
-        self.poll_secs = self.poll_secs.clamp(10, 300);
+        self.poll_secs = self.poll_secs.clamp(30, 120);
         self.live_delay_s = self.live_delay_s.clamp(2, 30);
         self.quran_volume = self.quran_volume.min(100);
         self.quran_speed = if self.quran_speed.is_finite() { self.quran_speed.clamp(0.5, 2.0) } else { 1.0 };
@@ -244,7 +244,7 @@ mod settings_tests {
         let s = Settings::default();
         assert_eq!(s.volume, 85);
         assert_eq!(s.live_delay_s, 20);
-        assert_eq!(s.poll_secs, 20);
+        assert_eq!(s.poll_secs, 30);
         assert_eq!(s.bt_quality, "high");
         assert_eq!(s.codec, "auto");
         assert_eq!(s.quran_volume, 100);
@@ -270,7 +270,7 @@ mod settings_tests {
         };
         s.sanitize();
         assert_eq!(s.volume, 100);
-        assert_eq!(s.poll_secs, 10);
+        assert_eq!(s.poll_secs, 30);
         assert_eq!(s.live_delay_s, 30);
         assert_eq!(s.quran_volume, 100);
         assert_eq!(s.quran_speed, 2.0);
@@ -284,7 +284,7 @@ mod settings_tests {
         assert_eq!(s.quran_speed, 1.0);
         s.poll_secs = 999;
         s.sanitize();
-        assert_eq!(s.poll_secs, 300);
+        assert_eq!(s.poll_secs, 120);
         s.live_delay_s = 0;
         s.sanitize();
         assert_eq!(s.live_delay_s, 2);
@@ -329,7 +329,7 @@ mod settings_tests {
         std::fs::write(&p, br#"{"volume":200,"poll_secs":1,"bt_quality":"low"}"#).unwrap();
         let s = Settings::load(&p);
         assert_eq!(s.volume, 100);
-        assert_eq!(s.poll_secs, 10);
+        assert_eq!(s.poll_secs, 30);
         assert_eq!(s.bt_quality, "high");
         let _ = std::fs::remove_file(&p);
     }

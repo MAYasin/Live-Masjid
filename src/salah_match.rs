@@ -47,6 +47,28 @@ pub fn salah_for(times: &SalahTimes, weekday: u32, minute: i32) -> Option<String
     best.map(|(_, l)| l)
 }
 
+/// Minutes before the adhān (or the first Jumu'ah time) when broadcasts become likely.
+pub const WATCH_BEFORE_MIN: i32 = 15;
+/// Minutes after the iqāmah that broadcasts (salah, du'ā, a short talk) still start.
+pub const WATCH_AFTER_MIN: i32 = 45;
+
+/// Is a broadcast likely to start around `minute` (of the local day) on `weekday`? True from
+/// [`WATCH_BEFORE_MIN`] before each adhān until [`WATCH_AFTER_MIN`] after its iqāmah (adhān + 30
+/// without one). On Fridays Zuhr uses the Jumu'ah times, from the earliest one (adhān, khutbah …).
+pub fn near_salah(times: &SalahTimes, weekday: u32, minute: i32) -> bool {
+    let friday = weekday == 5;
+    times.times.iter().any(|s| {
+        let (athaan, jamaat, extra) = match (&times.jummah, s.key == "zuhr" && friday) {
+            (Some(j), true) => (j.athaan.as_deref(), j.jamaat.as_deref(), times.jumuah_times.iter().filter_map(|m| minutes(&m.time)).min()),
+            _ => (s.athaan.as_deref(), s.jamaat.as_deref(), None),
+        };
+        let Some(first) = athaan.or(jamaat).and_then(minutes) else { return false };
+        let start = extra.map_or(first, |e| e.min(first));
+        let end = jamaat.and_then(minutes).unwrap_or(first + 30).max(first);
+        (start - WATCH_BEFORE_MIN..=end + WATCH_AFTER_MIN).contains(&minute)
+    })
+}
+
 /// Local weekday (0 = Sunday) and minute of the day for a UTC timestamp, using the Pi's
 /// current UTC offset (South Africa has no daylight saving).
 pub fn local_day_minute(ts_ms: u64, offset_s: i64) -> (u32, i32) {
@@ -110,6 +132,27 @@ mod tests {
         assert_eq!(salah_for(&t, 4, at(12, 20)).as_deref(), Some("Zuhr"));
         assert_eq!(salah_for(&t, 2, at(18, 40)).as_deref(), Some("Maghrib")); // closer than Esha
         assert_eq!(salah_for(&t, 2, at(10, 0)), None); // a mid-morning talk
+    }
+
+    #[test]
+    fn watches_closely_around_each_salah() {
+        let mut t = times();
+        let at = |h: i32, m: i32| h * 60 + m;
+        assert!(near_salah(&t, 2, at(19, 45)), "15 min before the Esha adhān");
+        assert!(!near_salah(&t, 2, at(19, 44)));
+        assert!(near_salah(&t, 2, at(21, 0)), "45 min after the Esha iqāmah");
+        assert!(!near_salah(&t, 2, at(21, 1)));
+        assert!(!near_salah(&t, 2, at(10, 0)), "mid-morning");
+        assert!(near_salah(&t, 4, at(12, 15)), "Thursday Zuhr");
+        assert!(!near_salah(&t, 5, at(12, 5)), "Friday: Jumu'ah adhān at 12:25");
+        t.jumuah_times = vec![crate::integrations::salah::Moment { key: "khutbah".into(), label: "Khutbah".into(), time: "11:55".into() }];
+        assert!(near_salah(&t, 5, at(11, 40)), "from 15 min before the earliest Jumu'ah time");
+        assert!(near_salah(&t, 5, at(13, 35)) && !near_salah(&t, 5, at(13, 36)));
+        t.times[4].jamaat = None;
+        assert!(near_salah(&t, 2, at(21, 15)) && !near_salah(&t, 2, at(21, 16)), "no iqāmah: adhān + 30 + 45");
+        t.times[4].athaan = None;
+        assert!(!near_salah(&t, 2, at(20, 0)), "no times at all for Esha");
+        assert!(!near_salah(&SalahTimes::default(), 2, at(12, 30)));
     }
 
     #[test]

@@ -74,7 +74,8 @@ that aren't obvious from the code.
 
 ## Target device
 
-- **Address:** `pi@192.168.1.101` (also `pi.local`).
+- **Address:** `pi@192.168.1.101` (also `pi.local`). Its Wi-Fi network is literally named **"Down"**: "Wi-Fi network: Down" on
+  Device & app is the name, not a status (the owner prefers it shown plain).
 - **OS:** Raspberry Pi OS Lite 64-bit Trixie (Debian 13), aarch64, 415 MB RAM.
 - **Access:** SSH key auth from the dev PC (`~/.ssh/id_ed25519`), key sign-in only. `pi` has **no blanket passwordless sudo** (removed
   2026-11-11 by `harden.sh`): only `sudo -n /opt/livemasjid/install-bin.sh` works without a password; anything else asks for it.
@@ -120,11 +121,22 @@ that aren't obvious from the code.
   and repeated `data: {"msg":"online","id":"<m>"}` events once live. Even used politely (only while `Waiting`), www answered 403 every time
   the back-off ended (2026-11-13/14/15), and the UI kept showing the block notice. **The app no longer calls it**; the Icecast status poll
   (≤ 20 s) and the direct probe detect broadcasts. Don't bring it back.
-- **Status:** Icecast `status-json.xsl` on the origin `http://livemasjid.com:8000`, then the relay `http://relay2.livemasjid.com:8000`
-  (a subset of mounts). Never `www/api/status-json.xsl`: the status poll uses the Icecast servers only (`net::status_urls`).
+- **Servers changed (verified 2026-12-28).** A new relay, `relay1.livemasjid.com` (178.79.146.44, Icecast "Cloud Relay 1", started
+  2026-12-25), is what the site's player uses: `var server = "relay.livemasjid.com"` on each masjid page, TLS on :8443 (valid Let's Encrypt
+  chain now) and plain :8000. `relay.livemasjid.com` round-robins 178.79.146.44 **and** 178.79.180.64 (relay2).
+  - **relay1 is an on-demand relay:** its `status-json.xsl` lists only mounts somebody listens to (a mount appeared right after we
+    requested it). So it can say "live" but never "offline".
+  - **The origin's full list is `www.livemasjid.com/api/status-json.xsl`** (Cloudflare), which the site's masjid page polls every 60 s.
+    The site's home page no longer polls status at all (commented out in `livemasjid.js`). The autoplay switch still uses `stateQuery.php`.
+- **Status (owner's decision 2026-12-28, replacing "never www"):** `net::status_sources`: www `api/status-json.xsl` first (complete),
+  then the relay's status (partial: never sends `PollOffline`). **Salah-aware pace** (`monitor::poll::interval`): `poll_secs` (30–120,
+  default 30) from 15 min before each adhān to 45 min after the iqāmah (`salah_match::near_salah`, Jumu'ah from its earliest time), 60 s
+  otherwise and while times are unknown (owner's choice: 3 min risked missing the start of talks outside salah times), fast while listed
+  live but not playing; jitter, back-off to 10 min. About 1,750 requests a day.
+  A 403/429 from www trips the shared `SiteGuard`. Failures are classified (`net::Failure`: offline/refused/blocked/timeout), and the
+  UI's Internet tile says "Down" only for offline.
   - A mount is live when its `source` has `stream_start`.
   - `source` can be a single object instead of an array.
-  - The site's page polls every 60 s. **Our default is 20 s, with jitter and back-off on 403/429/refused.**
 - **Streams:**
   - `/<m>` is Ogg **Opus**, mono 48 kHz, and goes live about 6 s before `/<m>.mp3`. Some mounts are MP3-only without the suffix.
   - Icecast sends a fixed-size **byte** burst (~120–150 KB) on connect: about **28 s of Opus** (~35 kbps) but about **17 s of MP3** (64 kbps).
@@ -132,7 +144,11 @@ that aren't obvious from the code.
     At the live edge the two are within about 1 s (cross-correlated in Chrome), so we keep Opus and skip the burst instead (`stream/edge.rs`).
   - Chrome's plain `<audio>` won't skip a live MP3 burst: it reads only ~2–3 s ahead and the rest waits in the socket.
 - **Icecast resets connections whose HTTP request arrives in fragments.** Always send the request in a single `write_all` (see `net.rs`).
-- **The TLS chains on `relay.livemasjid.com:8443` and `livemasjid.com:8443` are incomplete** and fail on the Pi. Use plain HTTP on :8000.
+- **Streams come from `relay.livemasjid.com:8000`, then the origin** (`net::STREAM_HOSTS`). The monthly directory refresh also reads
+  `var server` from the followed masjid's page (`catalog::parse_stream_host`, only `*.livemasjid.com`) and puts that host first
+  (`net::set_learned_host`, saved in `catalog.json`), so a future server move is picked up automatically.
+- **Repeated refusals pause an address** (`net::note_refused`): after 3 refused connects in a row, 5 min, doubling to 1 h. A blocking
+  server then sees about one attempt an hour, while a restart costs minutes. Loopback is exempt (tests).
 - **There is no JSON directory API.** The masjid list is scraped from `index.php` cards (`catalog::parse`), about 471 entries
   across the Masjid, Institution and Aalim categories. A snapshot is embedded as `src/catalog_seed.json`. To regenerate it, run
   `livemasjid --parse-catalog index.html > src/catalog_seed.json`.
@@ -323,13 +339,49 @@ that aren't obvious from the code.
 - **Network outage ≠ broadcast over** (2026-11-07). If no server answers at all (DNS failure, unreachable, refused), a reconnect keeps
   retrying every ≤4 s for up to 10 min (`NETWORK_GRACE`); it ends only when a server answers 404. Before this, a 69 s Wi-Fi outage
   logged "Broadcast ended", split the history session, and resumed only on the next status check (+25 s).
-- **Origin `livemasjid.com:8000` refuses connections from everywhere** we tested (PC and Pi, 2026-11-07), while `www` works, so it is
-  not a block on us. Streams come from relay2.
+- **The origin `livemasjid.com:8000` and relay2 refuse only our home IP** (verified 2026-12-28 with check-host.net nodes in the US, BR,
+  RO, UA, IT, NL, which all connect). The 2026-11-07 note "refuses everyone" was wrong: we had only tested from this IP. The origin has blocked
+  us since the November ban. relay2 started refusing between 2026-12-18 06:10 and 2026-12-27 19:44, **while the Pi was switched off**. Before
+  the fix, the probe then retried every 2 min with no back-off (~300 refused connects a day); it now backs off (`player::probe_wait`:
+  2 min near salah, else doubling to 30 min) and also runs while only the relay's partial list answers.
 - **On reconnect, `OggFilter` skips** the replayed headers and every page whose granule is ≤ the last forwarded one. Playback resumes
   exactly where it stopped: no gap if the buffer lasted, never a repeat. A new serial means the encoder restarted upstream, so a fresh decoder is used.
   MP3 has no granules, so an MP3 reconnect may repeat up to the burst length.
 - **Verified (with the old 20 s buffer):** a 16 s blackhole of relay2 was inaudible. With a 3 s delay ("Near live"), a stall longer than about 2 s is
   audible as a gap. Users on weak Wi-Fi should pick "Extra steady".
+
+## Feature test checklist (on the Pi)
+
+Run after any behaviour change, once the unit tests pass on the Pi. Calls are `curl` on the Pi against `localhost`: GET `/api/<x>`, or
+POST `-H "Content-Type: application/json" -d '<json>'`. Read the outcome from `GET /api/state` (`phase`, `signals`, `recording`,
+`stream_url`, `buffer_ms`) and the journal. **Back up `/var/lib/livemasjid/settings.json` first and restore every setting afterwards**
+(compare the two files). Don't test while a broadcast the owner wants is playing. Last full run: 2026-12-28 (dev build of the relay1 fix).
+
+| # | Feature | How | Expect |
+|---|---|---|---|
+| 1 | Live check | `state` → `signals` | `poll_ok` and `poll_complete` true, `poll_error` null, `live_count` > 0; `near_salah` true from 15 min before an adhān to 45 min after the iqāmah |
+| 2 | Live playback | `select {"mount":"activestream"}` (24/7) | Within seconds `phase` "playing", codec opus, `stream_url` on the relay, `buffer_ms` rising to the live delay |
+| 3 | Stop / Play now | `player/stop`, `player/play` | "stopped", then "playing" (trigger "manual") |
+| 4 | Volume | `settings {"volume":60}` | `volume` 60 in the state |
+| 5 | Browser listening | `listen`; `curl -m4 listen/live.wav` | Relay sources first; WAV header, ~190 KB in 4 s (mono 24 kHz s16 = real time) |
+| 6 | Recordings | `recordings?mount=lakewood`, `recordings/play {"mount","id"}`, `recordings/pause {"pause":true/false}`, `recordings/stop` | List loads; plays; position holds while paused; stop returns to live if the masjid is on air |
+| 7 | Play here / download | `recordings/url?mount=&id=`; `recordings/download?mount=&id=` | cdn.livemasjid.com URL; `attachment` named `<masjid> - <salah> - <date>.mp3` (salah only if the Pi heard that broadcast) |
+| 8 | Quran | `quran/play {"surah":36}`, `quran/seek {"position_s":120}`, `quran/speed {"speed":1.5}`, `quran/step {"by":1}`, pause/resume, `recordings/stop` | Position ≈ 2:00 after the seek; speed kept on next; pause holds; a short surah stops at its end (continue is off) |
+| 9 | Live precedence | `player/play` while the Quran plays | Live plays, `quran_resume` saved; the Quran continues ~15 s after the broadcast closes |
+| 10 | Playlists | `quran/playlists` (save), play `{"playlist":id}`, `quran/playlists/remove` | Plays the first surah with the playlist name; removed afterwards |
+| 11 | Scheduled playlist | Save one with `days` = today and `time` = now + 1 min | Fires once (log "▶ Scheduled"); waits up to 2 h if live is on |
+| 12 | Downloads | `quran/download {"surah":108,"reciter":k}`, `quran/delete` | File appears in `quran/<k>/`, then `removed: 1` |
+| 13 | Salah times | `salah?mount=lakewood` | `status` "ok", masjidboardlive, today's date |
+| 14 | History | `history?limit=3` | Sessions with salah labels, `days` totals |
+| 15 | Device & app | `system`, `logs`, `health` | Device, Wi-Fi, Bluetooth and app values; recent log lines; version |
+| 16 | Updates | `system/updates?check=true` | `latest.tag`; "Update now" only as the last step (it replaces a dev build) |
+| 17 | Speaker | `bt/devices`, `outputs`, `player/test` | Speaker paired and connected; test chime audible |
+| 18 | Settings round trip | `settings {"poll_secs":60}` then `config` | Value read back, then restored |
+| 19 | Web UI | Open every page at 375 px and ≥ 900 px | No console errors, no sideways scroll, tiles in plain words, player bar on every page but Now |
+| 20 | Status alerts | Block the website with `sudo ip route add blackhole <ip>` | Live signal "Limited" (relay list) or "Offline"; Internet tile stays "OK" unless DNS/route is gone; `del` the route after |
+
+Not run without the owner (they change access or delete data): password set/remove, Bluetooth pair/forget/re-pair, Clear history,
+Reset app.
 
 ## Open issues / next steps
 

@@ -123,11 +123,31 @@ function alertFor(s) {
   if (s.bt.needs_repair) return 'Your speaker forgot this Pi. Put it in pairing mode and <a href="#speaker">pair it again</a>.';
   if (!s.output.open && s.output.error) return 'No speaker is connected, so nothing can play. <a href="#speaker">Check the speaker</a>.';
   const sig = s.signals;
-  const silentFor = Date.now() - Math.max(sig.poll_last_ms || 0, s.started_ms || 0);
-  if (s.mount && !sig.poll_ok && silentFor > 3 * 60 * 1000) {
-    return `Can't reach the livemasjid servers to watch for broadcasts. Check the Pi's internet connection on <a href="#system">System</a>.`;
+  const settled = (since) => Date.now() - Math.max(since || 0, s.started_ms || 0) > 3 * 60 * 1000;
+  if (!s.mount) return "";
+  if (!sig.poll_ok) {
+    if (!settled(sig.poll_last_ms)) return "";
+    if (sig.poll_error === "offline") {
+      return `The Pi has no internet connection, so it can't hear broadcasts. Check its Wi-Fi on <a href="#system">Device &amp; app</a>.`;
+    }
+    if (sig.poll_error === "refused" || sig.poll_error === "blocked") {
+      return "livemasjid's servers are turning this network away, so broadcasts can't be detected. This is on their side: the Pi keeps checking gently and plays again by itself once they let it in.";
+    }
+    return "Can't reach livemasjid's servers to watch for broadcasts. The Pi keeps trying.";
+  }
+  if (!sig.poll_complete && settled(0) && !["playing", "reconnecting", "connecting"].includes(s.phase)) {
+    return "livemasjid's full live list can't be reached right now, so a broadcast may start playing a few minutes late.";
   }
   return "";
+}
+
+/** The Internet tile: the Pi's own connection, not whether one server answered. */
+function internetTile(sig) {
+  if (!sig.poll_tried_ms) return ["Checking", ""];
+  if (sig.poll_ok) return ["OK", "ok"];
+  if (sig.poll_error === "offline") return ["Down", "err"];
+  if (sig.poll_error === "timeout") return ["Slow", "warn"];
+  return ["OK", "ok"]; // a server answered (even if only to refuse): the internet works
 }
 
 /** The four status tiles, in plain words; each opens the page with the details. */
@@ -146,11 +166,12 @@ function paintTiles(s, active) {
   // Live signal: how the Pi hears that the masjid went live
   if (!s.mount) setStat("stat-signal", "—");
   else if (["playing", "reconnecting", "connecting"].includes(s.phase)) setStat("stat-signal", "On air", "ok");
-  else if (!sig.poll_last_ms) setStat("stat-signal", "Starting");
-  else setStat("stat-signal", sig.poll_ok ? "Watching" : "Offline", sig.poll_ok ? "ok" : "warn");
-  // Internet: the latest check against the stream servers (neutral until the first one ran)
-  if (!sig.poll_last_ms) setStat("stat-poll", "Checking");
-  else setStat("stat-poll", sig.poll_ok ? "OK" : "Down", sig.poll_ok ? "ok" : "err");
+  else if (!sig.poll_tried_ms) setStat("stat-signal", "Starting");
+  else if (sig.poll_ok) setStat("stat-signal", sig.poll_complete ? "Watching" : "Limited", sig.poll_complete ? "ok" : "warn");
+  else if (sig.poll_error === "refused" || sig.poll_error === "blocked") setStat("stat-signal", "Blocked", "err");
+  else setStat("stat-signal", "Offline", "warn");
+  // Internet: neutral until the first check ran
+  setStat("stat-poll", ...internetTile(sig));
   // Fourth tile: the buffer while live, otherwise how many masjids are live
   if (active) {
     const secs = Math.round(s.buffer_ms / 1000);

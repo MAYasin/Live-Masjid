@@ -307,10 +307,9 @@
               <select id="codec" aria-label="Stream format"><option value="auto">Auto</option><option value="opus">Opus</option><option value="mp3">MP3</option></select>
             </div>
             <div class="field">
-              <div class="field-label"><b>Status check interval</b><span>Backup to the live signal. Keep it gentle on livemasjid's servers.</span></div>
-              <select id="poll" aria-label="Status check interval">
-                <option value="10">10 seconds</option><option value="15">15 seconds</option><option value="20">20 seconds</option>
-                <option value="30">30 seconds</option><option value="60">1 minute</option><option value="120">2 minutes</option>
+              <div class="field-label"><b>Check for broadcasts around salah times</b><span>From 15 min before each adhān to 45 min after the iqāmah. Every minute at other times, to stay gentle on livemasjid's servers.</span></div>
+              <select id="poll" aria-label="Check for broadcasts around salah times">
+                <option value="30">Every 30 seconds</option><option value="60">Every minute</option><option value="120">Every 2 minutes</option>
               </select>
             </div>
             <div class="field">
