@@ -73,10 +73,20 @@ pub struct QuranResume {
 
 #[derive(Clone, Debug, Serialize, Default)]
 pub struct Signals {
+    /// The latest status check got an answer.
     pub poll_ok: bool,
+    /// When a status check last got an answer.
     pub poll_last_ms: u64,
+    /// When a status check last ran (answered or not).
+    pub poll_tried_ms: u64,
+    /// That answer listed every live mount (the website's), not just the relay's partial list.
+    pub poll_complete: bool,
+    /// Why the latest check failed: "offline" (no internet), "refused", "blocked", "timeout", "error".
+    pub poll_error: Option<&'static str>,
     /// Selected mount is listed as live by the Icecast status poll.
     pub poll_live: bool,
+    /// A salah of the selected masjid is near, so checks run at the quick pace.
+    pub near_salah: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Default)]

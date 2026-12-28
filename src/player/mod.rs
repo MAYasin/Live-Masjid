@@ -30,9 +30,11 @@ const RESUME_AFTER_CLOSED: Duration = Duration::from_secs(15);
 const SCHEDULE_WAIT: Duration = Duration::from_secs(2 * 3600);
 /// If "offline" is never observed after the user pressed Stop, live auto-play re-arms after this.
 const SUPPRESS_MAX: Duration = Duration::from_secs(3 * 3600);
-/// Both live signals down this long: try the stream directly, at most this often.
-const BLIND_MS: u64 = 120_000;
+/// No complete status list for this long: try the stream directly now and then (see [`probe_wait`]).
+const BLIND_FOR: Duration = Duration::from_secs(120);
+/// Probe pace near salah times; elsewhere it doubles per probe up to [`PROBE_MAX`].
 const PROBE_EVERY: Duration = Duration::from_secs(120);
+const PROBE_MAX: Duration = Duration::from_secs(30 * 60);
 /// After "live" but no stream yet, wait this long before trying again.
 const NOT_LIVE_RETRY: Duration = Duration::from_secs(30);
 
@@ -74,6 +76,10 @@ struct Player {
     suppressed_at: Option<Instant>,
     retry_after: Instant,
     last_probe: Instant,
+    /// Since when no complete status list has come in (`None` while one does).
+    blind_since: Option<Instant>,
+    /// Probes since the status checks went blind (for the back-off).
+    blind_probes: u32,
     /// Starts a live session's thread (tests replace it, so they never reach the network).
     spawn_live: fn(SessionParams),
 }
@@ -122,6 +128,8 @@ impl Player {
             suppressed_at: None,
             retry_after: Instant::now(),
             last_probe: Instant::now(),
+            blind_since: None,
+            blind_probes: 0,
             spawn_live: crate::stream::source::spawn::<SessionParams>,
             app,
         }
@@ -623,6 +631,7 @@ impl Player {
         }
         self.probe_due().then(|| {
             self.last_probe = Instant::now();
+            self.blind_probes += 1;
             Trigger::Probe
         })
     }
@@ -679,24 +688,38 @@ impl Player {
         self.closed_since = None;
     }
 
-    /// Layer 3: both signal sources down for a while -> probe the stream directly, now and then.
-    fn probe_due(&self) -> bool {
+    /// Layer 3: no complete status list for a while (the website unreachable or refusing; the
+    /// relay's partial list doesn't count) -> try the stream directly, now and then.
+    fn probe_due(&mut self) -> bool {
         let s = self.app.settings();
-        let (blind, up_long_enough) = {
+        let (seeing, near_salah, up_long_enough) = {
             let st = self.app.status.borrow();
             (
-                !st.signals.poll_ok && now_ms().saturating_sub(st.signals.poll_last_ms) > BLIND_MS,
-                now_ms().saturating_sub(st.started_ms) > BLIND_MS,
+                st.signals.poll_ok && st.signals.poll_complete,
+                st.signals.near_salah,
+                now_ms().saturating_sub(st.started_ms) > BLIND_FOR.as_millis() as u64,
             )
         };
-        blind
+        if seeing {
+            self.blind_since = None;
+            self.blind_probes = 0;
+            return false;
+        }
+        let since = *self.blind_since.get_or_insert_with(Instant::now);
+        since.elapsed() >= BLIND_FOR
             && up_long_enough
             && s.autoplay
             && s.mount.is_some()
             && self.live.is_none()
             && self.suppressed_at.is_none()
-            && self.last_probe.elapsed() > PROBE_EVERY
+            && self.last_probe.elapsed() > probe_wait(near_salah, self.blind_probes)
     }
+}
+
+/// How long between probes: [`PROBE_EVERY`] near salah times; otherwise doubling with each probe
+/// up to [`PROBE_MAX`], so a long outage or block costs a couple of attempts an hour.
+fn probe_wait(near_salah: bool, probes: u32) -> Duration {
+    if near_salah { PROBE_EVERY } else { (PROBE_EVERY * 2u32.pow(probes.min(5))).min(PROBE_MAX) }
 }
 
 /// Label a new history entry with the salah it is for, from today's times (cached; off the loop).
@@ -898,17 +921,43 @@ mod tests {
         let (app, _dir) = fx();
         select(&app, true);
         let mut p = player(&app);
+        let ago = |d: Duration| Instant::now().checked_sub(d + Duration::from_secs(1)).unwrap();
         app.status.send_modify(|s| {
             s.signals.poll_ok = false;
-            s.signals.poll_last_ms = 0;
             s.started_ms = 0;
         });
-        p.last_probe = Instant::now().checked_sub(PROBE_EVERY + Duration::from_secs(1)).unwrap();
+        p.last_probe = ago(PROBE_EVERY);
+        assert!(p.on_tick().is_none(), "blind only just now");
+        p.blind_since = Some(ago(BLIND_FOR));
         assert_eq!(p.on_tick(), Some(Trigger::Probe));
         assert!(p.on_tick().is_none(), "not due again at once");
-        app.status.send_modify(|s| s.signals.poll_ok = true);
-        p.last_probe = Instant::now().checked_sub(PROBE_EVERY + Duration::from_secs(1)).unwrap();
+        p.last_probe = ago(PROBE_EVERY);
+        assert!(p.on_tick().is_none(), "away from salah times the wait doubles");
+        app.status.send_modify(|s| s.signals.near_salah = true);
+        assert_eq!(p.on_tick(), Some(Trigger::Probe), "near a salah: every 2 min");
+
+        // The relay's partial list is not enough to stop probing.
+        app.status.send_modify(|s| {
+            s.signals.poll_ok = true;
+            s.signals.poll_complete = false;
+        });
+        p.last_probe = ago(PROBE_EVERY);
+        assert_eq!(p.on_tick(), Some(Trigger::Probe));
+
+        // A complete list: no probing, and the back-off starts over.
+        app.status.send_modify(|s| s.signals.poll_complete = true);
+        p.last_probe = ago(PROBE_EVERY);
         assert!(p.on_tick().is_none(), "signals are fine");
+        assert_eq!((p.blind_since, p.blind_probes), (None, 0));
+    }
+
+    #[test]
+    fn probes_back_off_away_from_salah_times() {
+        assert_eq!(probe_wait(true, 9), PROBE_EVERY);
+        assert_eq!(probe_wait(false, 0), PROBE_EVERY);
+        assert_eq!(probe_wait(false, 1), PROBE_EVERY * 2);
+        assert_eq!(probe_wait(false, 3), PROBE_EVERY * 8);
+        assert_eq!(probe_wait(false, 50), PROBE_MAX);
     }
 
     #[test]

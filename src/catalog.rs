@@ -19,6 +19,9 @@ pub struct Station {
 struct CacheFile {
     fetched_ms: u64,
     stations: Vec<Station>,
+    /// The stream server livemasjid's own player uses (learnt from a masjid page).
+    #[serde(default)]
+    stream_host: Option<String>,
 }
 
 /// Snapshot of the directory taken at build time, so a fresh install has a usable
@@ -32,6 +35,9 @@ pub fn load_cache(app: &App) {
     {
         *app.catalog.write_lock() = c.stations;
         app.catalog_fetched_ms.store(c.fetched_ms, Ordering::Relaxed);
+        if c.stream_host.is_some() {
+            crate::net::set_learned_host(c.stream_host.as_deref());
+        }
         return;
     }
     if let Ok(seed) = serde_json::from_str::<Vec<Station>>(SEED) {
@@ -74,7 +80,8 @@ async fn refresh_from(app: &App, bases: &[&str]) -> anyhow::Result<usize> {
                 }
                 let n = stations.len();
                 let now = now_ms();
-                let file = CacheFile { fetched_ms: now, stations: stations.clone() };
+                let stream_host = learn_stream_host(app, base).await;
+                let file = CacheFile { fetched_ms: now, stations: stations.clone(), stream_host };
                 crate::config::write_atomic(&app.paths.catalog, &serde_json::to_vec(&file)?)?;
                 *app.catalog.write_lock() = stations;
                 app.catalog_fetched_ms.store(now, Ordering::Relaxed);
@@ -84,6 +91,43 @@ async fn refresh_from(app: &App, bases: &[&str]) -> anyhow::Result<usize> {
         }
     }
     Err(last_err.unwrap_or_else(|| anyhow::anyhow!("no base url")))
+}
+
+/// Which server livemasjid's own player streams from, read from the followed masjid's page
+/// (one extra request a month). Keeps the last known host when the page can't tell.
+async fn learn_stream_host(app: &App, base: &str) -> Option<String> {
+    let mount = app.settings().mount.map(|m| m.trim_end_matches(".mp3").to_string()).filter(|m| crate::integrations::valid_mount(m));
+    let page = format!("{base}/{}", mount.as_deref().unwrap_or("activestream"));
+    let found = match fetch_text(app, &page).await {
+        Ok(html) => parse_stream_host(&html),
+        Err(e) => {
+            if crate::site::is_refusal(&e) {
+                app.site.refused();
+            }
+            None
+        }
+    };
+    match found {
+        Some(h) => {
+            if !crate::net::stream_hosts().first().is_some_and(|(first, _)| *first == h) {
+                app.log("info", format!("livemasjid streams from {h}"));
+            }
+            crate::net::set_learned_host(Some(&h));
+            Some(h)
+        }
+        None => crate::net::learned_host(),
+    }
+}
+
+/// The stream host on a masjid page: `var server = "relay.livemasjid.com";` (only livemasjid's
+/// own host names are accepted).
+pub fn parse_stream_host(html: &str) -> Option<String> {
+    let rest = &html[html.find("var server")? + "var server".len()..];
+    let rest = rest.trim_start().strip_prefix('=')?.trim_start();
+    let quote = rest.chars().next().filter(|c| *c == '"' || *c == '\'')?;
+    let value = &rest[1..];
+    let host = value[..value.find(quote)?].trim().to_ascii_lowercase();
+    crate::net::is_livemasjid_host(&host).then_some(host)
 }
 
 async fn fetch_text(app: &App, url: &str) -> anyhow::Result<String> {
@@ -344,6 +388,16 @@ mod tests {
         assert_eq!(unescape("a &unknown; b"), "a &unknown; b");
         assert_eq!(unescape("fish & chips & more text here"), "fish & chips & more text here");
         assert_eq!(unescape("&#xZZ;"), "&#xZZ;");
+    }
+
+    #[test]
+    fn reads_the_stream_host_from_a_masjid_page() {
+        assert_eq!(parse_stream_host(r#"x; var server = "relay.livemasjid.com" ; y"#).as_deref(), Some("relay.livemasjid.com"));
+        assert_eq!(parse_stream_host("var server='Relay3.livemasjid.com';").as_deref(), Some("relay3.livemasjid.com"));
+        assert_eq!(parse_stream_host(r#"var server = "evil.example.com";"#), None, "only livemasjid hosts");
+        assert_eq!(parse_stream_host(r#"var server = relay.livemasjid.com;"#), None);
+        assert_eq!(parse_stream_host(r#"var server = "relay.livemasjid.com"#), None, "unterminated");
+        assert_eq!(parse_stream_host("no player here"), None);
     }
 
     /// A directory page with `n` cards.

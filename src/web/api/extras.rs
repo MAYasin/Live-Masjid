@@ -241,7 +241,7 @@ pub async fn listen(State(app): State<App>, Query(q): Query<MountQuery>) -> ApiR
     // Fallback: livemasjid's streams directly (not in sync).
     let mut sources = vec![json!({ "url": "/api/listen/live.wav", "type": "audio/wav", "synced": true })];
     for (path, kind) in [(format!("{base}.mp3"), "audio/mpeg"), (base.clone(), "audio/ogg")] {
-        for (host, port) in crate::net::STREAM_HOSTS.iter().rev() {
+        for (host, port) in crate::net::stream_hosts() {
             sources.push(json!({ "url": format!("http://{host}:{port}/{path}"), "type": kind }));
         }
     }

@@ -83,8 +83,8 @@ Two independent layers mean a missed or wrong signal never ends in silence:
 
 | Layer | Source | When it is used |
 |---|---|---|
-| **1. Status check** | Icecast `status-json.xsl` on the stream servers, polled every 20 s by default with random jitter | Notices a broadcast within about 20 s. It also drives the live badges in the directory |
-| **2. The stream itself** | A direct connection to the mount | Audio actually arriving has the final say. The app keeps playing until the server says the mount is gone; while no server answers at all (a Wi-Fi or internet drop-out) it keeps reconnecting for up to 10 minutes. If the status check has had no answer for 2 minutes, it probes the stream directly |
+| **1. Status check** | The origin's Icecast status, as published on the website (`www.livemasjid.com/api/status-json.xsl`, what livemasjid's own page polls every 60 s); the relay's own, partial list as a fallback | Every 30 s from 15 minutes before each adhān until 45 minutes after the iqāmah (the masjid's own salah times), every minute otherwise (so a talk outside salah times starts at most about a minute late). It also drives the live badges in the directory |
+| **2. The stream itself** | A direct connection to the mount on livemasjid's relay (the server its own player uses) | Audio actually arriving has the final say. The app keeps playing until the server says the mount is gone; while no server answers at all (a Wi-Fi or internet drop-out) it keeps reconnecting for up to 10 minutes. If the full status list has been unavailable for 2 minutes, it probes the stream directly: every 2 minutes around salah times, otherwise less and less often (up to 30 minutes) |
 
 What starts playback quickly:
 
@@ -92,11 +92,13 @@ What starts playback quickly:
 - **Burst on connect.** Icecast sends a buffered burst on connect, so audio is decodable about 0.4 s after the live signal.
 - **The speaker stays warm.** "Keep speaker awake" feeds silence while waiting, so the ALSA device and the Bluetooth link never have to wake up.
 
-The app is deliberately gentle on the livemasjid servers. The status check is the only polling: one small request (about 8 KB) every 20 s,
-with random jitter, to the Icecast stream servers, and it backs off for up to 10 minutes when they refuse requests (403, 429 or a refused
-connection). The interval can be changed in **Settings › Playback › Advanced** (10 s to 2 minutes). The website's own "online" push
-(`stateQuery.php`) is not used any more. The livemasjid.com website is only asked for the masjid list (monthly) and a masjid's recordings
-(when you open them, at most every 6 hours, saved on the Pi).
+The app is deliberately gentle on the livemasjid servers. The status check is the only polling: one small request (about 5 KB), about
+1,750 a day instead of the ~4,300 a flat 20 s interval would make, with random jitter and a back-off of up to 10 minutes after failures.
+A 403 or 429 from the website pauses every website request for 6, then 12, then 24 hours (saved on the Pi). A stream server address that
+refuses connections three times in a row is left alone for 5 minutes, doubling up to an hour, because knocking every few seconds is what keeps
+automatic blocks alive. The pace around salah times can be changed in **Settings › Playback › Advanced** (30 s to 2 minutes). The
+website's own "online" push (`stateQuery.php`) is not used. Otherwise the website is only asked for the masjid list (monthly, which also
+tells the app which relay livemasjid streams from) and a masjid's recordings (when you open them, at most every 6 hours, saved on the Pi).
 
 ```mermaid
 flowchart LR

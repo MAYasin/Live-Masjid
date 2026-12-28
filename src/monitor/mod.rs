@@ -1,5 +1,6 @@
 //! Live detection, two independent layers:
-//!  1. [`poll`] — Icecast status JSON every ~20 s with jitter and back-off.
+//!  1. [`poll`] — Icecast status JSON, salah-aware (30 s around salah times, 60 s otherwise),
+//!     with jitter and back-off.
 //!  2. The stream itself — the player probes it directly when the poll is down for a while,
 //!     and treats actual audio as the final truth.
 //!
