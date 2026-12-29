@@ -95,6 +95,11 @@ fn refused_recently(a: &SocketAddr) -> bool {
     REFUSED.locked().as_ref().and_then(|m| m.get(a)).and_then(|r| r.until).is_some_and(|t| Instant::now() < t)
 }
 
+/// While refusing servers are being left alone: when the first of them may be tried again.
+pub fn refused_retry_at() -> Option<Instant> {
+    REFUSED.locked().as_ref()?.values().filter_map(|r| r.until).min()
+}
+
 fn note_refused(a: SocketAddr, refused: bool) {
     if a.ip().is_loopback() {
         return; // local test servers come and go
@@ -122,6 +127,12 @@ pub struct StreamConn {
 pub enum OpenError {
     /// 404: the mount is not live.
     NotFound,
+    /// The server is down or turning us away. `now`: an address refused just now, which also proves
+    /// our own network works; otherwise every address refused earlier and is being left alone.
+    Refused {
+        why: String,
+        now: bool,
+    },
     Other(String),
 }
 
@@ -129,7 +140,7 @@ impl std::fmt::Display for OpenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             OpenError::NotFound => write!(f, "not live (404)"),
-            OpenError::Other(s) => f.write_str(s),
+            OpenError::Refused { why: s, .. } | OpenError::Other(s) => f.write_str(s),
         }
     }
 }
@@ -141,11 +152,14 @@ pub fn open_stream(host: &str, port: u16, path: &str) -> Result<StreamConn, Open
         let addrs: Vec<_> = (h.as_str(), *p).to_socket_addrs().map_err(|e| OpenError::Other(format!("dns {h}: {e}")))?.collect();
         let mut last = OpenError::Other(format!("no address for {h}"));
         let mut sock = None;
+        let mut refused_now = false;
+        let mut all_paused = !addrs.is_empty();
         for a in addrs {
             if refused_recently(&a) {
-                last = OpenError::Other(format!("connect {a}: refused earlier; not retrying for an hour"));
+                last = OpenError::Other(format!("connect {a}: refused earlier; leaving it alone for a while"));
                 continue;
             }
+            all_paused = false;
             match TcpStream::connect_timeout(&a, Duration::from_secs(4)) {
                 Ok(s) => {
                     note_refused(a, false);
@@ -155,12 +169,16 @@ pub fn open_stream(host: &str, port: u16, path: &str) -> Result<StreamConn, Open
                 Err(e) => {
                     if e.kind() == std::io::ErrorKind::ConnectionRefused {
                         note_refused(a, true);
+                        refused_now = true;
                     }
                     last = OpenError::Other(format!("connect {a}: {e}"));
                 }
             }
         }
-        let sock = sock.ok_or(last)?;
+        let sock = sock.ok_or(match last {
+            OpenError::Other(why) if refused_now || all_paused => OpenError::Refused { why, now: refused_now },
+            e => e,
+        })?;
         let io = |e: std::io::Error| OpenError::Other(format!("{h}: {e}"));
         sock.set_nodelay(true).map_err(io)?;
         // Pages arrive about once a second; 6 s of silence means the connection stalled.
@@ -359,6 +377,7 @@ mod tests {
         assert!(!super::refused_recently(&a));
         super::note_refused(a, true);
         assert!(super::refused_recently(&a), "third refusal in a row");
+        assert!(super::refused_retry_at().is_some_and(|t| t > std::time::Instant::now()));
         super::note_refused(a, false);
         assert!(!super::refused_recently(&a), "a connection clears it");
 
@@ -470,7 +489,8 @@ mod tests {
             let l = TcpListener::bind("127.0.0.1:0").unwrap();
             l.local_addr().unwrap().port()
         };
-        let err = super::open_stream("127.0.0.1", port, "/x").err().expect("an error").to_string();
-        assert!(err.contains("connect"), "{err}");
+        let err = super::open_stream("127.0.0.1", port, "/x").err().expect("an error");
+        assert!(matches!(err, super::OpenError::Refused { now: true, .. }), "{err:?}");
+        assert!(err.to_string().contains("connect"), "{err}");
     }
 }

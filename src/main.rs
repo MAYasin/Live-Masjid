@@ -7,6 +7,7 @@ mod history;
 mod integrations;
 mod monitor;
 mod net;
+mod outage;
 mod platform;
 mod player;
 mod quran;
@@ -146,6 +147,7 @@ async fn run() -> anyhow::Result<()> {
         site: site::SiteGuard::load(paths_site),
         integrations: integrations::Integrations::new(&data_dir),
         quran: quran::Library::new(&data_dir),
+        outages: outage::Outages::new(&data_dir),
     });
 
     {
@@ -169,6 +171,7 @@ async fn run() -> anyhow::Result<()> {
         });
     }
 
+    app.load_streams_refused();
     catalog::load_cache(&app);
     let _ = app.update_settings(|_| {}); // fill derived status (location, last heard)
     app.sink.retarget(bluetooth::compute_targets(&app));
@@ -185,6 +188,7 @@ async fn run() -> anyhow::Result<()> {
     tokio::spawn(app.quran.clone().run());
     tokio::spawn(app.quran.clone().refresh_catalog());
     tokio::spawn(schedule::run(app.clone()));
+    tokio::spawn(outage::run(app.clone()));
     tokio::spawn(watchdog(app.clone()));
 
     let port: u16 = std::env::var("LIVEMASJID_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(80);
@@ -201,7 +205,10 @@ async fn run() -> anyhow::Result<()> {
     let server = axum::serve(listener, web::router(app.clone()));
     tokio::select! {
         r = server => r?,
-        () = shutdown_signal() => tracing::info!("shutting down"),
+        () = shutdown_signal() => {
+            tracing::info!("shutting down");
+            app.outages.stopping();
+        }
     }
     Ok(())
 }

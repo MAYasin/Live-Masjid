@@ -44,6 +44,7 @@ pub async fn action(State(app): State<App>, Path(action): Path<String>) -> ApiRe
         }
         "clear-history" => {
             app.history.locked().clear();
+            app.outages.clear();
             app.status.send_modify(|st| st.last_heard_ms = None);
             app.log("info", "History cleared from the UI");
         }

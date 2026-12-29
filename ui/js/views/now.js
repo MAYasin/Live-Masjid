@@ -125,6 +125,9 @@ function alertFor(s) {
   const sig = s.signals;
   const settled = (since) => Date.now() - Math.max(since || 0, s.started_ms || 0) > 3 * 60 * 1000;
   if (!s.mount) return "";
+  if (sig.streams_refused_ms && !["playing", "reconnecting"].includes(s.phase)) {
+    return "livemasjid's servers are refusing this internet connection, so live broadcasts can't play. Only livemasjid can lift this: ask them to unblock your network. The Pi tries again by itself.";
+  }
   if (!sig.poll_ok) {
     if (!settled(sig.poll_last_ms)) return "";
     if (sig.poll_error === "offline") {
@@ -167,6 +170,7 @@ function paintTiles(s, active) {
   if (!s.mount) setStat("stat-signal", "—");
   else if (["playing", "reconnecting", "connecting"].includes(s.phase)) setStat("stat-signal", "On air", "ok");
   else if (!sig.poll_tried_ms) setStat("stat-signal", "Starting");
+  else if (sig.streams_refused_ms) setStat("stat-signal", "Blocked", "err");
   else if (sig.poll_ok) setStat("stat-signal", sig.poll_complete ? "Watching" : "Limited", sig.poll_complete ? "ok" : "warn");
   else if (sig.poll_error === "refused" || sig.poll_error === "blocked") setStat("stat-signal", "Blocked", "err");
   else setStat("stat-signal", "Offline", "warn");

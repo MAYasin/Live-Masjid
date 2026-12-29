@@ -87,6 +87,8 @@ pub struct Signals {
     pub poll_live: bool,
     /// A salah of the selected masjid is near, so checks run at the quick pace.
     pub near_salah: bool,
+    /// Since when the stream servers refuse this network's connections (`None`: they don't).
+    pub streams_refused_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Default)]
@@ -237,6 +239,8 @@ pub struct AppState {
     pub integrations: crate::integrations::Integrations,
     /// Quran recitation stored on the Pi.
     pub quran: Arc<crate::quran::Library>,
+    /// When the device was off.
+    pub outages: crate::outage::Outages,
 }
 
 pub type App = Arc<AppState>;
@@ -296,6 +300,32 @@ impl AppState {
         let loc = self.catalog.read_lock().iter().find(|s| s.mount == m).map(|s| s.location.clone()).filter(|l| !l.is_empty());
         let last = self.history.locked().last_heard(m);
         (loc, last)
+    }
+
+    fn streams_refused_file(&self) -> std::path::PathBuf {
+        self.paths.site.with_file_name("streams-refused.json")
+    }
+
+    /// Restore "the stream servers refuse us" after a restart, so the warning doesn't vanish.
+    pub fn load_streams_refused(&self) {
+        let since = std::fs::read(self.streams_refused_file()).ok().and_then(|b| serde_json::from_slice(&b).ok());
+        self.status.send_modify(|st| st.signals.streams_refused_ms = since);
+    }
+
+    /// Every stream server refused us, or one let us in again. Logged and saved when it changes.
+    pub fn set_streams_refused(&self, refused: bool) {
+        if self.status.borrow().signals.streams_refused_ms.is_some() == refused {
+            return;
+        }
+        let since = refused.then(now_ms);
+        self.status.send_modify(|st| st.signals.streams_refused_ms = since);
+        if since.is_some() {
+            self.log("warn", "livemasjid's stream servers refuse this network's connections, so live broadcasts can't be played");
+            let _ = crate::config::write_atomic(&self.streams_refused_file(), since.unwrap_or_default().to_string().as_bytes());
+        } else {
+            self.log("info", "livemasjid's stream servers accept this network again");
+            let _ = std::fs::remove_file(self.streams_refused_file());
+        }
     }
 
     pub fn set_phase(&self, phase: Phase) {
@@ -374,6 +404,7 @@ pub fn test_app(dir: &std::path::Path) -> App {
         site: crate::site::SiteGuard::load(paths.site.clone()),
         integrations: crate::integrations::Integrations::new(dir),
         quran: crate::quran::Library::new(dir),
+        outages: crate::outage::Outages::new(dir),
         paths,
     })
 }

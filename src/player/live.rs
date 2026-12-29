@@ -73,7 +73,7 @@ impl LiveSession {
 pub(super) fn end_label(reason: &EndReason, stop: Option<StopReason>) -> &'static str {
     match (reason, stop) {
         (_, Some(r)) => r.as_str(),
-        (EndReason::Finished, None) => "ended",
+        (EndReason::Finished | EndReason::Refused, None) => "ended",
         (EndReason::Stopped, None) => "stopped",
         (EndReason::NotLive, None) => "notlive",
     }
@@ -89,6 +89,7 @@ mod tests {
         assert_eq!(end_label(&EndReason::Finished, None), "ended");
         assert_eq!(end_label(&EndReason::Stopped, None), "stopped");
         assert_eq!(end_label(&EndReason::NotLive, None), "notlive");
+        assert_eq!(end_label(&EndReason::Refused, None), "ended", "only used once audio has played");
         // The player's own reason wins over what the session saw.
         assert_eq!(end_label(&EndReason::Stopped, Some(StopReason::Switched)), "switched");
         assert_eq!(end_label(&EndReason::Finished, Some(StopReason::Recording)), "recording");

@@ -111,7 +111,11 @@ pub async fn history(State(app): State<App>, Query(q): Query<HistoryQuery>) -> J
             v
         })
         .collect();
-    Json(json!({ "sessions": sessions, "total": in_range.len(), "listened_ms": listened_ms, "days": days, "last": last }))
+    // When the device was off (not with a salah filter: an outage belongs to none).
+    let outages = if q.salah.is_none() { app.outages.between(q.from, q.to) } else { Vec::new() };
+    Json(json!({
+        "sessions": sessions, "total": in_range.len(), "listened_ms": listened_ms, "days": days, "last": last, "outages": outages
+    }))
 }
 
 pub async fn logs(State(app): State<App>) -> Json<Value> {
@@ -161,6 +165,7 @@ mod tests {
         let Json(v) = super::history(State(app), Query(q)).await;
         assert_eq!(v["total"], 0);
         assert_eq!(v["listened_ms"], 0);
+        assert_eq!(v["outages"], json!([]));
         assert!(v["sessions"].as_array().expect("array").is_empty());
         assert!(v["days"].as_object().expect("object").is_empty());
     }
