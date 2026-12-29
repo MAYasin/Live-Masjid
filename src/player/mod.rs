@@ -150,9 +150,14 @@ impl Player {
         self.live.is_some() || (self.live_now() && s.autoplay && self.suppressed_at.is_none())
     }
 
+    /// The stream servers refuse us and are being left alone for now, so starting is pointless.
+    fn streams_paused(&self) -> bool {
+        self.app.status.borrow().signals.streams_refused_ms.is_some() && crate::net::refused_retry_at().is_some_and(|t| t > Instant::now())
+    }
+
     /// After on-demand playback ends: go back to the radio if the masjid is on air.
     fn should_resume_live(&self, s: &Settings) -> bool {
-        s.autoplay && self.suppressed_at.is_none() && self.live.is_none() && self.live_now()
+        !self.streams_paused() && s.autoplay && self.suppressed_at.is_none() && self.live.is_none() && self.live_now()
     }
 
     fn set_quran_speed(&self, speed: f32) {
@@ -432,6 +437,9 @@ impl Player {
     fn on_signal(&mut self, sig: Signal) -> Option<Trigger> {
         let s = self.app.settings();
         match sig {
+            Signal::PollOnline if self.live.is_none() && self.streams_paused() => {
+                // Don't stop the Quran or a recording for a broadcast that can't play.
+            }
             Signal::PollOnline => {
                 // A broadcast that starts while a recording plays takes priority.
                 if self.media.as_ref().is_some_and(|m| !m.live_at_start) && s.autoplay && self.suppressed_at.is_none() {
@@ -514,6 +522,7 @@ impl Player {
                     app.log("info", format!("Stream recovered ({codec})"));
                 }
                 let trigger = a.trigger.as_str();
+                app.set_streams_refused(false);
                 app.status.send_modify(|st| {
                     st.codec = Some(codec.to_string());
                     st.stream_url = Some(url);
@@ -545,7 +554,14 @@ impl Player {
             app.log("info", format!("■ Broadcast {why}"));
         } else if matches!(reason, EndReason::NotLive) {
             tracing::info!("live signal but no stream available yet");
+        }
+        if a.stop_reason.is_none() {
+            // The status list can show an ended broadcast for another minute: don't chase it.
             self.retry_after = Instant::now() + NOT_LIVE_RETRY;
+        }
+        let refused = matches!(reason, EndReason::Refused);
+        if refused {
+            app.set_streams_refused(true);
         }
         app.status.send_modify(|st| {
             st.codec = None;
@@ -1408,6 +1424,25 @@ mod tests {
         assert!(p.live_ended(&EndReason::NotLive).is_none());
         assert!(p.retry_after > Instant::now());
         assert!(p.on_signal(Signal::PollOnline).is_none(), "too soon to retry");
+    }
+
+    #[test]
+    fn refusing_servers_are_remembered_until_a_stream_plays() {
+        let (app, _dir) = fx();
+        select(&app, true);
+        let mut p = player(&app);
+        p.live = Some(session(1, None));
+        assert!(p.live_ended(&EndReason::Refused).is_none());
+        assert!(app.status.borrow().signals.streams_refused_ms.is_some());
+        assert!(logged(&app, "refuse this network's connections"));
+        // The warning survives a restart, and goes once a stream plays again.
+        app.status.send_modify(|s| s.signals.streams_refused_ms = None);
+        app.load_streams_refused();
+        assert!(app.status.borrow().signals.streams_refused_ms.is_some());
+        p.app.set_streams_refused(false);
+        assert!(logged(&app, "accept this network again"));
+        app.load_streams_refused();
+        assert!(app.status.borrow().signals.streams_refused_ms.is_none());
     }
 
     #[test]

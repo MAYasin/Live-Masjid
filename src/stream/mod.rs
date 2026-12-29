@@ -47,6 +47,8 @@ pub enum EndReason {
     NotLive,
     /// Was playing; the mount stayed gone for the whole grace period.
     Finished,
+    /// The stream servers refuse our connections (down, or blocking this network).
+    Refused,
     /// Stop flag raised by the player.
     Stopped,
 }
@@ -157,9 +159,9 @@ fn run_session_on(p: &SessionParams, cands: &[(String, u16, String)], drop_grace
                         pipe.finish();
                         return end(p, EndReason::Stopped);
                     }
-                    Err(_) => {
+                    Err(reason) => {
                         pipe.finish(); // play out whatever is still buffered
-                        return end(p, EndReason::Finished);
+                        return end(p, if matches!(reason, EndReason::Refused) { reason } else { EndReason::Finished });
                     }
                 }
             }
@@ -372,6 +374,14 @@ fn retry_wait_ms(attempt: u32) -> u64 {
     }
 }
 
+/// Delay before asking again after the servers *answered* that the mount isn't live. Every ended
+/// broadcast gets here, so it must stay a handful of requests: asking every 1-4 s (about two dozen
+/// 404s in half a minute) is what most likely got this network refused by the relay on 2026-12-28,
+/// seconds after a broadcast ended. Three rounds fit in each grace period.
+fn gone_wait_ms(was_playing: bool) -> u64 {
+    if was_playing { 15_000 } else { 6_000 }
+}
+
 /// Connect to the first live candidate, retrying for up to `grace`.
 fn connect(p: &SessionParams, cands: &[(String, u16, String)], grace: Duration, prefer: Option<Codec>) -> Result<StreamConn, EndReason> {
     let mut order: Vec<_> = cands.iter().collect();
@@ -386,15 +396,33 @@ fn connect(p: &SessionParams, cands: &[(String, u16, String)], grace: Duration, 
         // Did any server answer "not live"? If none answered at all, the broadcast may well
         // still be on: it is our network (Wi-Fi, DNS) that is down.
         let mut answered = false;
+        // Turned away: a server refused just now (so our network works) or all of them did lately.
+        // The others may time out instead: a block can also drop packets silently.
+        let mut refused_now = false;
+        let mut all_refused = !order.is_empty();
         for (host, port, path) in &order {
             if p.stop.load(Ordering::Relaxed) {
                 return Err(EndReason::Stopped);
             }
             match open_stream(host, *port, path) {
                 Ok(c) => return Ok(c),
-                Err(OpenError::NotFound) => answered = true,
-                Err(e) => last_err = Some(e.to_string()),
+                Err(OpenError::NotFound) => {
+                    answered = true;
+                    all_refused = false;
+                }
+                Err(e) => {
+                    refused_now |= matches!(e, OpenError::Refused { now: true, .. });
+                    all_refused &= matches!(e, OpenError::Refused { .. });
+                    last_err = Some(e.to_string());
+                }
             }
+        }
+        // Before any audio there is nothing to save by insisting; mid-broadcast it may be a server
+        // restart, so ride out the grace period first.
+        let refused = !answered && (refused_now || all_refused);
+        if refused && (prefer.is_none() || started.elapsed() >= grace) {
+            tracing::warn!("the stream servers refuse the connection ({})", last_err.as_deref().unwrap_or("refused"));
+            return Err(EndReason::Refused);
         }
         if started.elapsed() >= grace {
             // Mid-broadcast and no server reachable: keep retrying (quickly) until the network
@@ -414,9 +442,9 @@ fn connect(p: &SessionParams, cands: &[(String, u16, String)], grace: Duration, 
             }
         }
         attempt += 1;
-        // Quick first retries (a fresh mount appears within seconds), then ease off:
-        // each round can be up to four requests.
-        let until = Instant::now() + Duration::from_millis(retry_wait_ms(attempt));
+        // Unreachable: quick first retries, then ease off. Answered "not live": ask rarely.
+        let wait = if answered { gone_wait_ms(prefer.is_some()) } else { retry_wait_ms(attempt) };
+        let until = Instant::now() + Duration::from_millis(wait);
         while Instant::now() < until {
             if p.stop.load(Ordering::Relaxed) {
                 return Err(EndReason::Stopped);
@@ -467,6 +495,14 @@ mod tests {
     #[test]
     fn retries_start_quick_then_ease_off() {
         assert_eq!([1, 2, 3, 4, 5, 6, 9].map(super::retry_wait_ms), [1000, 1000, 2000, 2000, 2000, 4000, 4000]);
+    }
+
+    #[test]
+    fn an_ended_broadcast_costs_a_few_requests() {
+        // Rounds at 0, wait, 2 × wait… until one starts at or after the grace period.
+        let rounds = |grace: Duration, playing| 1 + (grace.as_millis() as u64).div_ceil(super::gone_wait_ms(playing));
+        assert_eq!(rounds(super::DROP_GRACE, true), 3);
+        assert_eq!(rounds(super::START_GRACE, false), 3);
     }
 
     use super::decode::tests::{mp3_frames, opus_packet, opus_stream};
@@ -745,8 +781,8 @@ mod tests {
     fn connect_keeps_retrying_while_the_network_is_down() {
         let (dir, app) = temp_app();
         let (p, _rx) = params(&app);
-        let port = refused_port();
-        let cands = vec![("127.0.0.1".to_string(), port, "/m".to_string()), ("127.0.0.1".to_string(), port, "/m.mp3".to_string())];
+        // Connecting to the broadcast address fails at once on this host, without being "refused".
+        let cands = vec![("255.255.255.255".to_string(), 9, "/m".to_string()), ("255.255.255.255".to_string(), 9, "/m.mp3".to_string())];
 
         // Before audio: nothing reachable means not live.
         assert!(matches!(connect(&p, &cands, Duration::ZERO, None), Err(EndReason::NotLive)));
@@ -762,6 +798,28 @@ mod tests {
 
         // Already stopped: no attempt at all.
         assert!(matches!(connect(&p, &cands, Duration::ZERO, None), Err(EndReason::Stopped)));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn servers_that_refuse_us_are_told_apart_from_a_network_outage() {
+        let (dir, app) = temp_app();
+        let (p, _rx) = params(&app);
+        let cands = vec![("127.0.0.1".to_string(), refused_port(), "/m".to_string())];
+        let t = Instant::now();
+        // Before any audio: no point insisting, even with time left.
+        assert!(matches!(connect(&p, &cands, Duration::from_secs(12), None), Err(EndReason::Refused)));
+        // Mid-broadcast: only once the grace period is over.
+        assert!(matches!(connect(&p, &cands, Duration::ZERO, Some(Codec::Opus)), Err(EndReason::Refused)));
+        assert!(t.elapsed() < Duration::from_secs(5));
+        // The others timing out or unreachable doesn't change that.
+        let silent = ("255.255.255.255".to_string(), 9, "/m".to_string());
+        let partly = [cands.clone(), vec![silent]].concat();
+        assert!(matches!(connect(&p, &partly, Duration::ZERO, Some(Codec::Opus)), Err(EndReason::Refused)));
+        // One server still answering "not live" means we aren't shut out.
+        let (port, _accepted) = icecast(Vec::new());
+        let mixed = [cands, local(port, "/m")].concat();
+        assert!(matches!(connect(&p, &mixed, Duration::ZERO, None), Err(EndReason::NotLive)));
         let _ = std::fs::remove_dir_all(dir);
     }
 

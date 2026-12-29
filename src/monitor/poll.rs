@@ -37,7 +37,16 @@ pub async fn run(app: App) {
             (t.status == "ok").then_some(t)
         })
     });
-    run_with(app, crate::net::status_sources, salah).await;
+    let a = app.clone();
+    let sources = move || {
+        let mut v = crate::net::status_sources();
+        // Leave the relay alone while it refuses us: only the website's list then.
+        if a.status.borrow().signals.streams_refused_ms.is_some() {
+            v.retain(|s| s.website);
+        }
+        v
+    };
+    run_with(app, sources, salah).await;
 }
 
 /// Where the poll loop is between rounds.

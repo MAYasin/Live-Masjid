@@ -53,19 +53,33 @@ export function historyRow(s, named = true) {
   </div>`;
 }
 
-/** Broadcasts grouped under day headings with each day's total. */
-function dayGroups(sessions, named) {
+/** A time the device was off. */
+function outageRow(o) {
+  return `<div class="item h-row h-outage">
+    <div class="grow">
+      <div class="item-title"><span class="salah-tag estimated">Pi was off</span><span class="tabular">${clockTime(o.from_ms)} – ${clockTime(o.to_ms)}</span></div>
+      <div class="item-meta truncate">${o.kind === "power_cut" ? "Power cut or crash" : "Shut down or restarted"}</div>
+    </div>
+    <span class="h-dur tabular">${duration(o.to_ms - o.from_ms)}</span>
+  </div>`;
+}
+
+/** Broadcasts (and outages) grouped under day headings with each day's broadcast total. */
+function dayGroups(sessions, outages, named) {
+  const rows = [...sessions.map((s) => ({ at: s.start_ms, s })), ...outages.map((o) => ({ at: o.from_ms, o }))]
+    .sort((a, b) => b.at - a.at);
   const days = new Map();
-  for (const s of sessions) {
-    const heading = dayHeading(s.start_ms);
+  for (const row of rows) {
+    const heading = dayHeading(row.at);
     if (!days.has(heading)) days.set(heading, []);
-    days.get(heading).push(s);
+    days.get(heading).push(row);
   }
   let html = "";
   for (const [heading, list] of days) {
-    const total = list.reduce((sum, s) => sum + (s.end_ms - s.start_ms), 0);
-    html += `<div class="group-label history-day"><span>${escapeHtml(heading)}</span><span>${list.length} · ${escapeHtml(duration(total))}</span></div>`;
-    html += list.map((s) => historyRow(s, named)).join("");
+    const heard = list.filter((r) => r.s).map((r) => r.s);
+    const total = heard.reduce((sum, s) => sum + (s.end_ms - s.start_ms), 0);
+    html += `<div class="group-label history-day"><span>${escapeHtml(heading)}</span><span>${heard.length} · ${escapeHtml(duration(total))}</span></div>`;
+    html += list.map((r) => (r.s ? historyRow(r.s, named) : outageRow(r.o))).join("");
   }
   return html;
 }
@@ -179,7 +193,9 @@ async function load() {
     $("#history-time").textContent = duration(totals.ms);
 
     const named = !(state.scope === "selected" && mount);
-    let html = dayGroups(r.sessions, named);
+    // With older broadcasts still to load, only show outages as far back as the list goes.
+    const oldest = r.sessions.length < r.total ? r.sessions.at(-1)?.start_ms ?? 0 : 0;
+    let html = dayGroups(r.sessions, (r.outages ?? []).filter((o) => o.from_ms >= oldest), named);
     if (yearView) {
       const months = monthRows(monthKey(new Date()));
       if (months) html += `<div class="group-label">Earlier this year</div>${months}`;

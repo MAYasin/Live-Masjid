@@ -62,6 +62,10 @@ that aren't obvious from the code.
   earlier months as summary rows; tapping one shows that month as a removable range chip. `/api/history` takes `from`, `to`, `salah`,
   `mount`, `limit` and returns `sessions`, `total`, `listened_ms`, `last` and `days` (per local day, whole year: `history::per_day`).
   `KEEP` is 4000 sessions so a busy year fits.
+- **Outage log (2026-12-29, chosen by the owner):** `outage.rs` notes every minute that the app runs (`alive.json`). After a boot with another
+  boot id it records the gap in `outages.json`: a power cut or crash, or a proper restart (in History only if 2 min or longer), shown in
+  History ("Pi was off") and the activity log. The Pi has no clock battery, so it waits until systemd-timesyncd has set the time.
+- **Release numbers skip** because pull request runs, Dependabot's included, share GitHub's run number. The owner is fine with that (2026-12-29).
 - **Data (2026-11-11):** Settings › Data has "Clear history" (`/api/system/clear-history`) and "Reset app" (`/api/system/reset`).
   Reset removes everything in the data folder except `quran/` (`reset_data`, never following symlinks), then exits at once, and
   systemd or Docker restarts it fresh. BlueZ pairings stay at the OS level; only the app's speaker choice is forgotten.
@@ -147,6 +151,15 @@ that aren't obvious from the code.
 - **Streams come from `relay.livemasjid.com:8000`, then the origin** (`net::STREAM_HOSTS`). The monthly directory refresh also reads
   `var server` from the followed masjid's page (`catalog::parse_stream_host`, only `*.livemasjid.com`) and puts that host first
   (`net::set_learned_host`, saved in `catalog.json`), so a future server move is picked up automatically.
+- **Refused by every stream server since 2026-12-28 12:35 (found 2026-12-29).** relay1 streamed that Zuhr adhān to its natural end
+  (12:35:17 per its recording) and refused us within the next 30 s, while the reconnect loop was asking for the ended mount every 1–4 s
+  (about two dozen 404s). That burst is the most likely trigger (inferred from the timing; livemasjid hasn't confirmed it). A power cut at
+  17:38 was a coincidence. **Only livemasjid can lift it.**
+  - After a server answers 404, `stream::gone_wait_ms` asks again only every 15 s after a broadcast and every 6 s before one (3 rounds each).
+    Don't make this faster.
+  - `EndReason::Refused` (a server refused just now and none answered; the others may time out) sets `signals.streams_refused_ms` (saved in `streams-refused.json`): the Now page says so, the
+    relay's status is left alone, and the Quran isn't interrupted for a broadcast that can't play. It clears when a stream plays.
+  - The owner wants **live streams only**: don't play recordings of missed broadcasts automatically (rejected 2026-12-29).
 - **Repeated refusals pause an address** (`net::note_refused`): after 3 refused connects in a row, 5 min, doubling to 1 h. A blocking
   server then sees about one attempt an hour, while a restart costs minutes. Loopback is exempt (tests).
 - **There is no JSON directory API.** The masjid list is scraped from `index.php` cards (`catalog::parse`), about 471 entries
@@ -404,7 +417,7 @@ Reset app.
 - `sink/` `mod.rs` `SinkHandle` and the output thread (epochs, keep-awake, failover, per-channel volume) · `device.rs` one `aplay` process with a non-blocking writer and stall detection · `pcm.rs` gain, encoding, browser mirror, chime (pure, tested)
 - `monitor/` `poll.rs` Icecast status · `site.rs` website back-off guard
 - `bluetooth/` `mod.rs` supervisor · `adapter.rs` power, rfkill and controller reset · `devices.rs` pair, use, forget, re-pair · `speaker.rs` audio-ready state machine · `agent.rs` persistent agent · `ctl.rs` bluetoothctl · `outputs.rs` ALSA targets
-- `sync.rs` lock helpers and `spawn_named` · `sysinfo.rs` device, Wi-Fi, Bluetooth and app health (incl. Quran storage) for Device & app · `salah_match.rs` labels broadcasts with a salah
+- `outage.rs` when the device was off · `sync.rs` lock helpers and `spawn_named` · `sysinfo.rs` device, Wi-Fi, Bluetooth and app health (incl. Quran storage) for Device & app · `salah_match.rs` labels broadcasts with a salah
 - `integrations/` `mod.rs` curl fetch, caches and guards · `salah.rs` source rules (`choose`, over the `Sources` trait: masjidboardlive + masjidscreen; tested with a fake) and masjidscreen · `masjidboard.rs` masjidboardlive · `recordings.rs` RSS feed · `stream/recording.rs` playback
 - `quran/` `mod.rs` `Library` (files, delete, info) · `reciters.rs` catalogue · `playlists.rs` playlists and `validate` · `download.rs` queue and worker behind the `Fetcher` trait (`Curl` on the Pi, a fake in tests) · `schedule.rs` scheduled playlists · `stream/local.rs` file playback with seek (growing files) · `web/api/quran.rs`
 - `catalog.rs` directory scrape, cache and seed · `history.rs` JSONL sessions · `net.rs` raw Icecast HTTP and endpoints
